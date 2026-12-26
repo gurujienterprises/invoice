@@ -1,0 +1,1265 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guruji Enterprises Tax Invoice</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; margin: 0; background: #f2f4f7; color: #222; }
+    .wrap { max-width: 1000px; margin: 20px auto; background: #fff; padding: 24px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); }
+    h1 { margin: 0; color: #1f3a5f; font-size: 26px; }
+    h3 { margin: 0 0 6px; color: #1f3a5f; font-size: 14px; }
+    label { font-size: 12px; color: #555; display: block; margin-bottom: 3px; }
+    input, select, textarea { width: 100%; padding: 8px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th { background: #1f3a5f; color: #fff; padding: 8px; font-size: 13px; text-align: left; }
+    td { border: 1px solid #cfd6df; padding: 6px; font-size: 14px; }
+    table.head td { padding: 10px; vertical-align: top; line-height: 1.5; }
+    table.head input { margin-bottom: 4px; }
+    td input, td select { padding: 5px; }
+    .right { text-align: right; }
+    .center { text-align: center; }
+    .sm { font-size: 11px; color: #777; }
+    .add-row { display: flex; gap: 8px; margin-top: 16px; }
+    .add-row input { flex: 1; }
+    button { padding: 9px 16px; border: 0; border-radius: 4px; cursor: pointer; font-size: 14px; }
+    .primary { background: #1f3a5f; color: #fff; }
+    .danger { background: #c0392b; color: #fff; padding: 4px 9px; }
+    .rem { font-weight: bold; color: #1f3a5f; }
+    .bottom { display: grid; grid-template-columns: 1.2fr 1fr; gap: 24px; margin-top: 16px; }
+    .totals div { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; font-size: 14px; }
+    .totals input, .totals select { width: 110px; text-align: right; padding: 5px; }
+    .grand { font-size: 18px; font-weight: bold; border-top: 2px solid #1f3a5f; margin-top: 6px; padding-top: 8px !important; }
+    .words { font-size: 13px; margin-bottom: 14px; }
+    .foot { display: flex; justify-content: space-between; gap: 20px; margin-top: 20px; font-size: 12px; color: #555; }
+    .sign { text-align: right; padding-top: 30px; }
+    .actions { margin-top: 20px; display: flex; gap: 10px; justify-content: flex-end; }
+    #msg { margin-top: 10px; font-size: 14px; text-align: right; }
+    .find { margin-top: 24px; padding-top: 14px; border-top: 1px dashed #bbb; }
+    .find .row { display: flex; gap: 8px; }
+    #findRes { margin-top: 8px; font-size: 14px; }
+    .drop { display: none; position: absolute; z-index: 50; max-height: 280px; overflow: auto; background: #fff; border: 1px solid #aab; box-shadow: 0 4px 12px rgba(0,0,0,.2); font-size: 14px; }
+    .drop div { padding: 8px 10px; border-bottom: 1px solid #eee; cursor: pointer; }
+    .drop div:hover { background: #e8eef7; }
+    /* Camera scan screen */
+    #scanPanel { display: none; position: fixed; inset: 0; background: #fff; z-index: 90; padding: 12px; text-align: center; overflow: auto; }
+    #scanBox { max-width: 500px; margin: 0 auto; }
+    #scanStatus { font-size: 18px; font-weight: bold; margin: 14px 0; }
+    #scanChoices { max-width: 500px; margin: 0 auto 14px; }
+    #scanChoices button { display: block; width: 100%; margin-bottom: 8px; text-align: left; }
+    /* A4 portrait, margin 0 => the browser header/footer (date, title, URL, page no.) is not printed */
+    @page { size: A4 portrait; margin: 0; }
+    @media print {
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      html, body { background: #fff; width: 210mm; }
+      .wrap { box-shadow: none; margin: 0; max-width: none; padding: 8mm 10mm; border-radius: 0; }
+      .no-print, .add-row, .danger, .col-del, .col-rem { display: none !important; }
+      .empty-print { display: none !important; }
+      input, select, textarea { border: none; padding: 0; background: transparent; appearance: none; -webkit-appearance: none; resize: none; }
+      input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+      input[type=date]::-webkit-calendar-picker-indicator { display: none; }
+      ::placeholder { color: transparent; }
+      label { margin-bottom: 1px; font-size: 11px; }
+      table.head input { margin-bottom: 0; }
+      h1 { font-size: 22px; }
+      td { padding: 4px; font-size: 12px; }
+      table.head td { padding: 6px; line-height: 1.35; }
+      .totals div { padding: 2px 0; font-size: 12px; }
+      .grand { font-size: 15px; }
+      .totals select { width: auto; max-width: 200px; text-align: right; }
+      .words { font-size: 12px; margin-bottom: 6px; }
+      .bottom { margin-top: 8px; }
+      .foot { margin-top: 10px; font-size: 11px; }
+      .sign { padding-top: 14px; }
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+
+  <table class="head">
+    <tr>
+      <td style="width:60%"><div id="company"></div></td>
+      <td style="width:40%">
+        <h1 style="text-align:right">TAX INVOICE</h1>
+        <label>Invoice No</label><input id="invNo" readonly>
+        <label style="margin-top:6px">Date</label><input type="date" id="invDate" onchange="calcDue()">
+
+        <label style="margin-top:6px">Payment Type</label>
+        <select id="payType" onchange="onPayType()">
+          <option value="CASH">Cash / Paid</option>
+          <option value="CREDIT">Credit</option>
+        </select>
+        <div id="creditBox" style="display:none">
+          <label style="margin-top:6px">Credit Period (days)</label>
+          <input type="number" id="creditDays" min="1" value="" oninput="sheetDue='';calcDue()">
+          <label style="margin-top:6px">Due Date</label>
+          <input type="date" id="dueDate" readonly style="font-weight:bold;color:#c0392b">
+        </div>
+
+        <label style="margin-top:6px">Status</label>
+        <select id="status" onchange="onStatus()">
+          <option value="OFFLINE" selected>Offline</option>
+          <option value="ONLINE">Online</option>
+        </select>
+        <div id="performaBox" style="display:none">
+          <label style="margin-top:6px">Against Performa (number or customer name)</label>
+          <input autocomplete="off" id="performa" placeholder="Type performa no. or customer name" onchange="onPerformaInput()" onkeydown="if(event.key==='Enter'){setTimeout(forcePerforma,150);}">
+        </div>
+      </td>
+    </tr>
+    <tr>
+      <td colspan="2">
+        <h3>Billed To <span id="custMsg" class="sm"></span></h3>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <input id="custName" autocomplete="off" placeholder="Customer name (type to search)" onchange="lookupByName()">
+          <input id="custPhone" autocomplete="off" placeholder="Phone (type to search)" onchange="lookupByPhone()">
+          <input id="custGstin" autocomplete="off" placeholder="Customer GSTIN (optional, type to search)" onchange="lookupByGstin()">
+          <textarea id="custAddress" rows="2" placeholder="Customer address" style="grid-column:1 / span 2" onchange="tidyAddress()"></textarea>
+          <select id="custState"><option value="">Select state</option></select>
+          <input id="custPin" placeholder="Pincode" maxlength="6" inputmode="numeric" oninput="this.value=this.value.replace(/\D/g,'')">
+        </div>
+      </td>
+    </tr>
+  </table>
+
+  <div class="add-row no-print">
+    <input autocomplete="off" id="itemSearch" placeholder="Search item by SKU or name, then press Enter / Add">
+    <button class="primary" onclick="addFromSearch()">+ Add Item</button>
+    <button class="primary" onclick="startScan()">📷 Camera Scan</button>
+  </div>
+
+  <table id="tbl">
+    <thead>
+      <tr>
+        <th class="center">#</th><th>Description</th><th class="center">SKU Code</th>
+        <th class="right">Qty</th><th class="right">Rate</th>
+        <th class="center col-rem">Remaining</th><th class="right">Amount</th><th class="col-del"></th>
+      </tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+
+  <div class="bottom">
+    <div>
+      <div class="words"><b>Amount in words:</b><br><span id="words">Rupees Zero Only</span></div>
+    </div>
+    <div class="totals">
+      <div><span>Total Quantity</span><span id="totalQty">0</span></div>
+      <div><span>Subtotal</span><span id="subtotal">0.00</span></div>
+      <div id="discPctRow"><span>Discount %</span><input type="number" id="discountPct" value="" min="0" max="100" step="any" oninput="calc()"></div>
+      <div id="discAmtRow"><span>Discount Amount</span><span id="discAmt">0.00</span></div>
+      <div><span>Taxable Amount</span><span id="taxable">0.00</span></div>
+      <div><span>GST %</span><input type="number" id="taxPct" value="" min="0" oninput="calc()"></div>
+      <div><span>Tax type</span>
+        <select id="taxType" onchange="calc()">
+          <option value="CGST_SGST">CGST + SGST (Delhi / same state)</option>
+          <option value="IGST">IGST (other state)</option>
+        </select>
+      </div>
+      <div id="taxLines" style="display:block"></div>
+      <div id="transportRow"><span>Transport Charge</span><input type="number" id="transport" value="" min="0" step="any" placeholder="Optional" oninput="calc()"></div>
+      <div id="roundRow"><span>Round Off</span><span id="roundOff">0.00</span></div>
+      <div class="grand"><span>Grand Total</span><span id="grand">0.00</span></div>
+      <div id="outstandingRow"><span>Outstanding</span><input type="number" id="outstanding" value="" min="0" step="any" placeholder="Optional" oninput="calc()"></div>
+      <div id="payableRow" class="grand"><span>Total Payable</span><span id="payable">0.00</span></div>
+    </div>
+  </div>
+
+  <div id="notesBox" style="margin-top:16px">
+    <label>Notes</label><textarea id="notes" rows="2"></textarea>
+  </div>
+
+  <div id="bankBox"></div>
+
+  <div class="foot">
+    <div><b>Terms &amp; Conditions</b><br><span id="terms"></span></div>
+    <div class="sign">_______________________<br>Authorised Signatory<br><b id="signName" style="color:#000"></b></div>
+  </div>
+
+  <div class="sm" style="text-align:center;margin-top:16px;border-top:1px solid #ccc;padding-top:8px" id="footAddr"></div>
+
+  <div class="actions no-print">
+    <button onclick="resetForm()">New</button>
+    <button onclick="window.print()">Print</button>
+    <button class="primary" id="saveBtn" onclick="save()">Save Invoice</button>
+  </div>
+  <div id="msg" class="no-print"></div>
+
+  <div class="find no-print">
+    <label>Find a saved invoice (invoice no., customer name or performa no.)</label>
+    <div class="row">
+      <input id="findQ" placeholder="e.g. INV-0003, customer name or performa no." onkeydown="if(event.key==='Enter')findInv()">
+      <button class="primary" onclick="findInv()">Find</button>
+    </div>
+    <div id="findRes"></div>
+  </div>
+
+</div>
+
+<div class="no-print" id="scanPanel">
+  <div id="scanBox"></div>
+  <div id="scanStatus"></div>
+  <div id="scanChoices"></div>
+  <button class="primary" onclick="stopScan()">Done</button>
+</div>
+
+<script>
+  // ================= connection to Apps Script when this page is opened from GitHub =================
+  // >>> Tax Invoice project ka /exec URL yahan daalein <<<
+  const API_URL = 'https://script.google.com/macros/s/AKfycbx8HqJNMlp3HjY19qLwd6hC2seLTTWIcN6Ut0cjxNaA69iKmrd0Bhm0Wzx6iSCHdnQV/exec';
+
+  async function apiCall(fn, args) {
+    if (API_URL.indexOf('https://') !== 0) throw new Error('index.html mein API_URL daalein');
+    let key = localStorage.getItem('taxAppKey');
+    if (!key) {
+      key = prompt('Enter Tax Invoice app password') || '';
+      localStorage.setItem('taxAppKey', key);
+    }
+    const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ key: key, fn: fn, args: args }) });
+    const out = await res.json();
+    if (out.error) {
+      if (out.error === 'Wrong password') localStorage.removeItem('taxAppKey');
+      throw new Error(out.error + (out.error === 'Wrong password' ? '. Refresh the page.' : ''));
+    }
+    return out.result;
+  }
+
+  function makeRunner(ok, fail) {
+    return new Proxy({}, { get: (_, name) => {
+      if (name === 'withSuccessHandler') return f => makeRunner(f, fail);
+      if (name === 'withFailureHandler') return f => makeRunner(ok, f);
+      return (...args) => apiCall(name, args).then(r => ok && ok(r), e => (fail || showErr)(e));
+    } });
+  }
+
+  if (!window.google || !window.google.script) {
+    window.google = { script: { get run() { return makeRunner(); } } };
+  }
+
+  let ITEMS = [];
+  let lines = [];
+  let SAC = '';
+  let PERFORMAS = [];
+  let lastPicked = '';
+  let CUSTOMERS = [];
+  let filledPhone = '';   // phone number that came from auto-fill
+  let sheetDue = '';      // due date from performa column R
+
+  const STATES = ['Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar',
+    'Chandigarh', 'Chhattisgarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Goa', 'Gujarat',
+    'Haryana', 'Himachal Pradesh', 'Jammu and Kashmir', 'Jharkhand', 'Karnataka', 'Kerala', 'Ladakh',
+    'Lakshadweep', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha',
+    'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh',
+    'Uttarakhand', 'West Bengal'];
+
+  // Today's date in India time (Asia/Kolkata), 'yyyy-mm-dd'
+  function todayIST() {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  }
+
+  window.onload = function () {
+    document.getElementById('invDate').value = todayIST();
+    document.getElementById('custState').innerHTML += STATES.map(s => '<option value="' + s + '">' + s + '</option>').join('');
+
+    google.script.run.withSuccessHandler(function (c) {
+      SAC = c.sac;
+      document.getElementById('company').innerHTML = (c.bannerUri
+        // >>> SCREEN LOGO SIZE: change height / width here to make the logo smaller or bigger <<<
+        ? '<img src="' + c.bannerUri + '" style="height:80px;width:330px;object-fit:contain;display:block;margin-bottom:6px" onerror="this.style.display=\'none\'">'
+        : '') +
+        '<b style="font-size:16px;color:#000">' + c.name + '</b>' +
+        '<div class="sm" style="margin-top:4px">' + c.address + '<br>GSTIN: ' + c.gstin + '</div>';
+      document.getElementById('footAddr').innerHTML =
+        '<b style="color:#000">' + c.name + '</b> | GSTIN: ' + c.gstin + '<br>' + c.address + '<br>Phone: ' + c.phone;
+      document.getElementById('terms').innerHTML = c.terms.map((t, i) => (i + 1) + '. ' + t).join('<br>');
+      document.getElementById('signName').textContent = c.name;
+      document.getElementById('bankBox').innerHTML = bankHtml(c);
+      render();
+    }).getCompany();
+
+    setupSearch();
+    refreshInvNo();
+
+    document.getElementById('itemSearch').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') addFromSearch();
+    });
+  };
+
+  function bankHtml(c) {
+    const b = c.bank || {};
+    const rows = [['Account Name', b.accountName], ['Bank', b.bankName], ['A/c No.', b.accountNo],
+                  ['IFSC', b.ifsc], ['Branch', b.branch], ['UPI ID', b.upi]]
+      .filter(r => r[1] && String(r[1]).trim() !== '');
+    if (!rows.length && !c.qrUri) return '';
+    return '<div style="display:flex;justify-content:space-between;gap:20px;align-items:flex-start;margin-top:20px;font-size:12px;color:#333;border-top:1px dashed #bbb;padding-top:12px">' +
+      '<div><b>Bank Details</b><br>' + rows.map(r => r[0] + ': <b>' + r[1] + '</b>').join('<br>') + '</div>' +
+      (c.qrUri ? '<div style="text-align:center"><img src="' + c.qrUri + '" style="height:100px;width:100px"><br><span class="sm">Scan to pay</span></div>' : '') +
+      '</div>';
+  }
+
+  // Fits the content on 1 A4 page before printing (slightly smaller when there are many items)
+  function fitPrint() {
+    const wrap = document.querySelector('.wrap');
+    const rows = Math.max(lines.length, 1);
+    const hasNotes = document.getElementById('notes').value.trim() ? 100 : 0;
+    const hasCredit = document.getElementById('payType').value === 'CREDIT' ? 120 : 0;
+    const extra = (Number(document.getElementById('transport').value) > 0 ? 20 : 0) +
+                  (Number(document.getElementById('outstanding').value) > 0 ? 55 : 0);
+    const hasPerforma = document.getElementById('status').value === 'ONLINE' ? 60 : 0;
+    const z = Math.max(0.5, Math.min(1, 975 / (860 + rows * 38 + hasNotes + hasCredit + hasPerforma + extra)));
+    wrap.style.zoom = z;
+    wrap.style.width = (100 / z) + '%';
+    document.getElementById('notesBox').classList.toggle('empty-print', !document.getElementById('notes').value.trim());
+    const noDisc = !(Number(document.getElementById('discountPct').value) > 0);
+    ['discPctRow', 'discAmtRow'].forEach(id => document.getElementById(id).classList.toggle('empty-print', noDisc));
+    // Round Off line is always hidden in print
+    document.getElementById('roundRow').classList.add('empty-print');
+    ['custState', 'custPin'].forEach(id => document.getElementById(id).classList.toggle('empty-print', !document.getElementById(id).value));
+  }
+  function unfitPrint() {
+    const wrap = document.querySelector('.wrap');
+    wrap.style.zoom = '';
+    wrap.style.width = '';
+    ['notesBox', 'custState', 'custPin', 'discPctRow', 'discAmtRow', 'roundRow'].forEach(id => document.getElementById(id).classList.remove('empty-print'));
+  }
+  window.addEventListener('beforeprint', fitPrint);
+  window.addEventListener('afterprint', unfitPrint);
+
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  function onPayType() {
+    const credit = document.getElementById('payType').value === 'CREDIT';
+    document.getElementById('creditBox').style.display = credit ? 'block' : 'none';
+    if (!credit) { document.getElementById('creditDays').value = ''; sheetDue = ''; }
+    calcDue();
+  }
+
+  // Status: Offline (default) = no performa question. Online = performa search is shown.
+  function onStatus() {
+    const online = document.getElementById('status').value === 'ONLINE';
+    document.getElementById('performaBox').style.display = online ? 'block' : 'none';
+    if (!online) { document.getElementById('performa').value = ''; lastPicked = ''; }
+  }
+
+  function performaLabel(p) { return p.name ? p.no + ' - ' + p.name : p.no; }
+
+  // if the box has "PF-001 - Customer", only the number is taken
+  function findPerforma(text) {
+    const t = String(text || '').trim().toLowerCase();
+    return PERFORMAS.find(p => performaLabel(p).toLowerCase() === t || p.no.toLowerCase() === t);
+  }
+  function performaNoFromBox() {
+    const typed = document.getElementById('performa').value.trim();
+    const p = findPerforma(typed);
+    return p ? p.no : typed;
+  }
+
+  // Items + customer load as soon as a performa is selected
+  function onPerformaInput() {
+    const typed = document.getElementById('performa').value.trim();
+    if (!typed) { lastPicked = ''; return; }
+    const p = findPerforma(typed);
+    if (p && p.no !== lastPicked) pickPerforma(p.no);
+  }
+
+  // Load on Enter (checks the sheet even if it is not in the list)
+  function forcePerforma() {
+    const no = performaNoFromBox();
+    if (no && no !== lastPicked) pickPerforma(no);
+  }
+
+  // All items of the performa (sku, item, option, category, price, qty) are added to the invoice
+  function pickPerforma(no) {
+    no = String(no || '').trim();
+    if (!no) return;
+    lastPicked = no;
+    document.getElementById('msg').style.color = '#777';
+    document.getElementById('msg').textContent = 'Loading performa ' + no + '...';
+    google.script.run.withSuccessHandler(function (res) {
+      if (res.billed) { lastPicked = ''; showErr({ message: 'Performa ' + no + ' already billed in ' + res.billed }); return; }
+      if (!res.items.length) { lastPicked = ''; showErr({ message: 'Performa not found: ' + no }); return; }
+      lines = res.items;
+      CUSTOMERS = res.known || [];
+      // discount % and GST % from the performa sheet (columns M and N)
+      document.getElementById('discountPct').value = res.discount;
+      document.getElementById('taxPct').value = res.taxPercent;
+      // transport (column O) and outstanding (column P)
+      document.getElementById('transport').value = res.transport || '';
+      document.getElementById('outstanding').value = res.outstanding || '';
+      // credit days (column Q) and due date (column R): if filled, payment becomes Credit
+      applyCredit(res.creditDays, res.dueDate);
+      // customer details from the performa sheet are filled automatically (only those present)
+      const c = res.customer || {};
+      if (c.name) document.getElementById('custName').value = c.name;
+      if (c.phone) document.getElementById('custPhone').value = c.phone;
+      if (c.address) setAddress(c.address);
+      if (c.gstin) document.getElementById('custGstin').value = c.gstin;
+      fillMissing(c);
+      render();
+      document.getElementById('msg').textContent = '';
+    }).withFailureHandler(function (e) { lastPicked = ''; showErr(e); }).getPerformaItems(no);
+  }
+
+  function applyCredit(days, due) {
+    const credit = Number(days) > 0 || !!due;
+    document.getElementById('payType').value = credit ? 'CREDIT' : 'CASH';
+    onPayType();
+    if (!credit) return;
+    sheetDue = due || '';
+    let d = Number(days) || 0;
+    // only due date given: count the days from the invoice date
+    if (!d && due) d = Math.round((new Date(due + 'T00:00:00') - new Date(document.getElementById('invDate').value + 'T00:00:00')) / 86400000);
+    document.getElementById('creditDays').value = d > 0 ? d : '';
+    calcDue();
+  }
+
+  function calcDue() {
+    const credit = document.getElementById('payType').value === 'CREDIT';
+    const days = +document.getElementById('creditDays').value || 0;
+    const d = document.getElementById('invDate').value;
+    const out = document.getElementById('dueDate');
+    if (credit && sheetDue) { out.value = sheetDue; return; }
+    if (!credit || !d || days <= 0) { out.value = ''; return; }
+    const dt = new Date(d + 'T00:00:00');
+    dt.setDate(dt.getDate() + days);
+    out.value = dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+  }
+
+  function remText(v) { return (v === '' || v === null || v === undefined) ? '-' : v; }
+
+  // ---------------- existing customer search ----------------
+  function phoneKey(p) { return String(p || '').replace(/\D/g, '').slice(-10); }
+  function attr(s) { return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+
+  function custNote(text, color) {
+    const m = document.getElementById('custMsg');
+    m.style.color = color || '#777';
+    m.textContent = text;
+  }
+
+  function fillCustomer(c) {
+    document.getElementById('custName').value = c.name || '';
+    document.getElementById('custPhone').value = c.phone || '';
+    document.getElementById('custGstin').value = c.gstin || '';
+    setAddress(c.address || '');
+    filledPhone = phoneKey(c.phone);
+    custNote('- existing customer found, details filled', 'green');
+  }
+
+  function matchByPhone() {
+    const key = phoneKey(document.getElementById('custPhone').value);
+    custNote('');
+    if (key.length < 10) return;
+    const c = CUSTOMERS.find(x => phoneKey(x.phone) === key);
+    if (c) fillCustomer(c); else custNote('- new customer');
+  }
+
+  function matchByName() {
+    const name = document.getElementById('custName').value.trim().toLowerCase();
+    custNote('');
+    if (!name) return;
+    const found = CUSTOMERS.filter(x => x.name.toLowerCase() === name);
+    if (!found.length) { custNote('- new customer'); return; }
+    const key = phoneKey(document.getElementById('custPhone').value);
+    const same = found.find(x => phoneKey(x.phone) === key);
+    if (key && same) { fillCustomer(same); return; }
+    // do not overwrite a different phone typed by hand
+    if (key && key !== filledPhone) { custNote('- same name exists with another phone, details not changed', '#b36b00'); return; }
+    if (found.length > 1) {
+      custNote('- ' + found.length + ' customers with this name, select phone: ' + found.map(x => x.phone).join(', '), '#b36b00');
+      return;
+    }
+    fillCustomer(found[0]);
+  }
+
+  function gstinKey(g) { return String(g || '').replace(/\s/g, '').toUpperCase(); }
+
+  function matchByGstin() {
+    const key = gstinKey(document.getElementById('custGstin').value);
+    custNote('');
+    if (key.length < 15) return;
+    const found = CUSTOMERS.filter(x => gstinKey(x.gstin) === key);
+    if (!found.length) { custNote('- new GST number'); return; }
+    const phone = phoneKey(document.getElementById('custPhone').value);
+    fillCustomer(found.find(x => phoneKey(x.phone) === phone) || found[0]);
+  }
+
+  // details empty in the performa are filled from the old customer record
+  function fillMissing(p) {
+    const key = phoneKey(p.phone), g = gstinKey(p.gstin), name = String(p.name || '').toLowerCase();
+    const old = CUSTOMERS.find(x => key && phoneKey(x.phone) === key) ||
+                CUSTOMERS.find(x => g && gstinKey(x.gstin) === g) ||
+                CUSTOMERS.find(x => !key && !g && name && x.name.toLowerCase() === name);
+    document.getElementById('custName').value = p.name || (old && old.name) || '';
+    document.getElementById('custPhone').value = p.phone || (old && old.phone) || '';
+    document.getElementById('custGstin').value = p.gstin || (old && old.gstin) || '';
+    setAddress(p.address || (old && old.address) || '');
+  }
+
+  // ---------------- address + state + pincode ----------------
+  // "Street, State - 110005"  ->  { street, state, pin }
+  function splitAddress(full) {
+    const trimEnd = s => s.replace(/[\s,\-–:.]+$/, '');
+    let street = trimEnd(String(full || '').trim()), state = '', pin = '';
+    const p = street.match(/(^|[^0-9])(?:pin\s*(?:code)?\s*[:\-–]?\s*)?([1-9]\d{2}\s?\d{3})$/i);
+    if (p) {
+      pin = p[2].replace(/\s/g, '');
+      street = trimEnd(street.slice(0, p.index + p[1].length));
+    }
+    // state is split only after a comma / new line (so a city like "New Delhi" is not cut)
+    for (const s of STATES) {
+      const m = street.match(new RegExp('(^|[,\\n])\\s*' + s + '$', 'i'));
+      if (m) { state = s; street = trimEnd(street.slice(0, m.index)); break; }
+    }
+    return { street: street, state: state, pin: pin };
+  }
+
+  function setAddress(full) {
+    const a = splitAddress(full);
+    document.getElementById('custAddress').value = a.street;
+    document.getElementById('custState').value = a.state;
+    document.getElementById('custPin').value = a.pin;
+  }
+
+  // moves a state / pincode typed in the address box to the correct box
+  function tidyAddress() {
+    const a = splitAddress(document.getElementById('custAddress').value);
+    document.getElementById('custAddress').value = a.street;
+    if (a.state) document.getElementById('custState').value = a.state;
+    if (a.pin) document.getElementById('custPin').value = a.pin;
+  }
+
+  // One address for sheet and PDF. State / pincode is not added twice.
+  function fullAddress() {
+    const a = splitAddress(document.getElementById('custAddress').value);
+    const state = document.getElementById('custState').value || a.state;
+    const pin = document.getElementById('custPin').value || a.pin;
+    // state written without a comma (e.g. "Sector 5 Haryana"). Except Delhi, as "New Delhi" is a city
+    const hasState = state && state !== 'Delhi' && new RegExp('\\b' + state + '$', 'i').test(a.street);
+    let out = [a.street, hasState ? '' : state].filter(Boolean).join(', ');
+    if (pin) out += (out ? ' - ' : '') + pin;
+    return out;
+  }
+
+  function refreshInvNo() {
+    google.script.run.withSuccessHandler(no => document.getElementById('invNo').value = no).getNextInvoiceNo();
+  }
+
+  function render() {
+    const tb = document.querySelector('#tbl tbody');
+    tb.innerHTML = lines.map((l, i) => {
+      return '<tr>' +
+        '<td class="center">' + (i + 1) + '</td>' +
+        '<td><b>' + l.item + '</b></td>' +
+        '<td class="center">' + l.sku + '</td>' +
+        '<td class="right"><input type="number" class="right" value="' + (l.qty || '') + '" min="1" oninput="lines[' + i + '].qty=+this.value;calc()"></td>' +
+        '<td class="right"><input type="number" class="right" value="' + (l.price || '') + '" min="0" oninput="lines[' + i + '].price=+this.value;calc()"></td>' +
+        '<td class="center col-rem rem">' + remText(l.remaining) + '</td>' +
+        '<td class="right" id="amt' + i + '">' + fmt((Number(l.price) || 0) * (Number(l.qty) || 0)) + '</td>' +
+        '<td class="col-del"><button class="danger" onclick="lines.splice(' + i + ',1);render()">x</button></td>' +
+        '</tr>';
+    }).join('');
+    calc();
+  }
+
+  function r2(x) { return Math.round(x * 100) / 100; }
+
+  let currentRoundOff = 0;
+
+  function calc() {
+    let sub = 0, qtyTotal = 0;
+    lines.forEach((l, i) => {
+      const a = (Number(l.price) || 0) * (Number(l.qty) || 0);
+      sub += a;
+      qtyTotal += Number(l.qty) || 0;
+      const c = document.getElementById('amt' + i);
+      if (c) c.textContent = fmt(a);
+    });
+    const dpct = Math.min(Math.max(+document.getElementById('discountPct').value || 0, 0), 100);   // blank = 0
+    const disc = r2(sub * dpct / 100);
+    const pct = +document.getElementById('taxPct').value || 0;      // blank = 0
+    const type = document.getElementById('taxType').value;
+    const taxable = Math.max(sub - disc, 0);
+    const tax = r2(taxable * pct / 100);
+    const transport = r2(Math.max(+document.getElementById('transport').value || 0, 0));     // blank = 0
+    const outstanding = r2(Math.max(+document.getElementById('outstanding').value || 0, 0)); // blank = 0
+    const exact = r2(taxable + tax + transport);   // transport is added after tax
+    const grand = Math.round(exact);              // round to whole rupees (.50 and above rounds up)
+    const roundOff = r2(grand - exact);           // + or - adjustment
+    currentRoundOff = roundOff;
+
+    let html;
+    if (type === 'IGST') {
+      html = '<div><span>IGST (' + pct + '%)</span><span>' + fmt(tax) + '</span></div>';
+    } else {
+      const half = r2(tax / 2);
+      html = '<div><span>CGST (' + (pct / 2) + '%)</span><span>' + fmt(half) + '</span></div>' +
+             '<div><span>SGST (' + (pct / 2) + '%)</span><span>' + fmt(r2(tax - half)) + '</span></div>';
+    }
+    document.getElementById('taxLines').innerHTML = html;
+    document.getElementById('totalQty').textContent = qtyTotal;
+    document.getElementById('subtotal').textContent = fmt(sub);
+    document.getElementById('discAmt').textContent = fmt(disc);
+    document.getElementById('taxable').textContent = fmt(taxable);
+    document.getElementById('roundOff').textContent = (roundOff < 0 ? '- ' : '+ ') + fmt(Math.abs(roundOff));
+    document.getElementById('grand').textContent = fmt(grand);
+    const payable = r2(grand + outstanding);
+    document.getElementById('payable').textContent = fmt(payable);
+    document.getElementById('payableRow').style.display = outstanding > 0 ? '' : 'none';
+    // empty fields are not printed
+    document.getElementById('transportRow').classList.toggle('empty-print', !(transport > 0));
+    document.getElementById('outstandingRow').classList.toggle('empty-print', !(outstanding > 0));
+    document.getElementById('words').textContent = inWords(payable);
+    return { sub: sub, disc: disc, dpct: dpct, pct: pct, type: type, tax: tax, grand: grand, round: roundOff, transport: transport, outstanding: outstanding };
+  }
+
+  function fmt(n) {
+    const s = (Number(n) || 0).toFixed(2).split('.');
+    let i = s[0], neg = false;
+    if (i[0] === '-') { neg = true; i = i.slice(1); }
+    let rest = i.slice(0, -3), last = i.slice(-3);
+    if (rest) rest = rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',');
+    return (neg ? '-' : '') + (rest ? rest + ',' : '') + last + '.' + s[1];
+  }
+
+  function inWords(num) {
+    const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve',
+      'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+    const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+    const two = n => n < 20 ? a[n] : b[Math.floor(n / 10)] + (n % 10 ? ' ' + a[n % 10] : '');
+    const three = n => (n >= 100 ? a[Math.floor(n / 100)] + ' Hundred' + (n % 100 ? ' ' : '') : '') + (n % 100 ? two(n % 100) : '');
+    const w = n => {
+      if (n === 0) return 'Zero';
+      const p = [];
+      const cr = Math.floor(n / 1e7), lk = Math.floor(n / 1e5) % 100, th = Math.floor(n / 1e3) % 100, rest = n % 1000;
+      if (cr) p.push(three(cr) + ' Crore');
+      if (lk) p.push(two(lk) + ' Lakh');
+      if (th) p.push(two(th) + ' Thousand');
+      if (rest) p.push(three(rest));
+      return p.join(' ');
+    };
+    const total = Math.round((Number(num) || 0) * 100);
+    const rupees = Math.floor(total / 100), paise = total % 100;
+    return 'Rupees ' + w(rupees) + (paise ? ' and ' + w(paise) + ' Paise' : '') + ' Only';
+  }
+
+  function save() {
+    if (!lines.length) { showErr({ message: 'Add at least one item' }); return; }
+    if (lines.some(l => !(Number(l.qty) > 0))) { showErr({ message: 'Enter quantity for all items' }); return; }
+    if (!document.getElementById('custName').value.trim()) { showErr({ message: 'Enter customer name' }); return; }
+    const status = document.getElementById('status').value;
+    const performaNo = performaNoFromBox();
+    if (status === 'ONLINE' && !performaNo) { showErr({ message: 'Select performa number' }); return; }
+    const credit = document.getElementById('payType').value === 'CREDIT';
+    const days = +document.getElementById('creditDays').value || 0;
+    if (credit && days <= 0) { showErr({ message: 'Enter credit period (days)' }); return; }
+    const pin = document.getElementById('custPin').value;
+    if (pin && !/^[1-9]\d{5}$/.test(pin)) { showErr({ message: 'Enter a valid 6 digit pincode' }); return; }
+    calcDue();
+    const t = calc();
+    const inv = {
+      date: document.getElementById('invDate').value,
+      customerName: document.getElementById('custName').value,
+      phone: document.getElementById('custPhone').value,
+      customerGstin: document.getElementById('custGstin').value,
+      customerAddress: fullAddress(),
+      paymentType: credit ? 'CREDIT' : 'CASH',
+      creditDays: credit ? days : '',
+      dueDate: credit ? document.getElementById('dueDate').value : '',
+      status: status,
+      performaNo: status === 'ONLINE' ? performaNo : '',
+      taxType: t.type,
+      subtotal: t.sub,
+      discount: t.disc,
+      discountPercent: t.dpct,
+      taxPercent: t.pct,
+      taxAmount: t.tax,
+      roundOff: t.round,
+      grandTotal: t.grand,          // whole rupees (rounded)
+      transportCharge: t.transport || '',
+      outstanding: t.outstanding || '',
+      notes: document.getElementById('notes').value,
+      items: lines.map(l => ({
+        sku: l.sku, item: l.item, option: l.option, category: l.category, hsn: l.hsn || '', remaining: (l.remaining === undefined || l.remaining === null) ? '' : l.remaining,
+        price: Number(l.price) || 0, qty: Number(l.qty) || 0, amount: (Number(l.price) || 0) * (Number(l.qty) || 0)
+      }))
+    };
+    const btn = document.getElementById('saveBtn');
+    btn.disabled = true; btn.textContent = 'Saving...';
+    google.script.run.withSuccessHandler(function (res) {
+      btn.disabled = false; btn.textContent = 'Save Invoice';
+      document.getElementById('invNo').value = res.invoiceNo;
+      const m = document.getElementById('msg');
+      m.style.color = 'green';
+      m.textContent = 'Saved as ' + res.invoiceNo + ' | Creating PDF...';
+      clearMemo();
+      refreshRemaining();
+      makePdfVector(res.invoiceNo, inv, m);
+    }).withFailureHandler(function (e) {
+      btn.disabled = false; btn.textContent = 'Save Invoice';
+      showErr(e);
+    }).saveInvoice(inv);
+  }
+
+  // ================= vector PDF (real text, sharp at any zoom, always 1 page A4) =================
+  function pdfDone(m, no, url) {
+    m.style.color = 'green';
+    m.innerHTML = 'Saved as ' + no + ' &nbsp;|&nbsp; <a href="' + url + '" target="_blank">Open PDF</a>';
+  }
+
+  // old server PDF, used only if the vector PDF fails
+  function pdfFallback(no, inv, m) {
+    google.script.run.withSuccessHandler(url => pdfDone(m, no, url))
+      .withFailureHandler(e => showErr({ message: no + ' is saved, but the PDF failed: ' + (e.message || e) }))
+      .makePdf(no, inv);
+  }
+
+  function loadImg(src) {
+    return new Promise(function (res) {
+      if (!src) { res(null); return; }
+      const i = new Image();
+      i.onload = function () { res({ src: src, w: i.naturalWidth, h: i.naturalHeight }); };
+      i.onerror = function () { res(null); };
+      i.src = src;
+    });
+  }
+  function imgFmt(src) { return /^data:image\/jpe?g/i.test(src) ? 'JPEG' : 'PNG'; }
+  function dmyJs(s) { const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[3] + '-' + m[2] + '-' + m[1] : String(s || ''); }
+
+  // Draws the whole invoice. k = vertical/font scale (1 = normal, smaller = more compact to fit 1 page)
+  function drawInvoice(no, inv, A, logo, qr, k) {
+    const doc = new window.jspdf.jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+    doc.setLineHeightFactor(1.3);
+    const C = A.company, M = 10, W = 190, R = M + W;
+    const S = v => v * k;
+    const NAVY = [31, 58, 95], GREY = [207, 214, 223], DARK = [34, 34, 34], MUTE = [102, 102, 102], RED = [192, 57, 43];
+    const rs = n => 'Rs. ' + fmt(n);
+    const LH = pt => pt * 0.3528 * 1.3 * k;
+    let y = M;
+
+    function font(size, bold, color) {
+      doc.setFont('helvetica', bold ? 'bold' : 'normal');
+      doc.setFontSize(size * k);
+      doc.setTextColor.apply(doc, color || DARK);
+    }
+    function text(t, x, yy, size, bold, color, align) {
+      font(size, bold, color);
+      doc.text(t, x, yy, { align: align || 'left', baseline: 'top' });
+    }
+    function ctext(t, x, yc, size, bold, color, align) {
+      font(size, bold, color);
+      doc.text(String(t), x, yc, { align: align || 'left', baseline: 'middle' });
+    }
+    function wrap(t, w, size, bold) { font(size, bold); return doc.splitTextToSize(String(t), w); }
+    function box(x, yy, w, h) { doc.setDrawColor.apply(doc, GREY); doc.setLineWidth(0.2); doc.rect(x, yy, w, h); }
+    function kv(label, val, x, yy) {
+      font(8.5, false);
+      const w = doc.getTextWidth(label + ' ');
+      text(label, x, yy, 8.5);
+      text(val, x + w, yy, 8.5, true);
+    }
+
+    const payableAmt = Math.round((Math.round(Number(inv.grandTotal) || 0) + (Number(inv.outstanding) || 0)) * 100) / 100;
+    const grand = Math.round(Number(inv.grandTotal) || 0);
+    const transport = Number(inv.transportCharge) || 0;
+    const outstanding = Number(inv.outstanding) || 0;
+    const taxPct = Number(inv.taxPercent) || 0, taxAmt = Number(inv.taxAmount) || 0;
+    const taxable = Math.max((Number(inv.subtotal) || 0) - (Number(inv.discount) || 0), 0);
+    const totalQty = inv.items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
+
+    // ---------- header box: logo + company | invoice details ----------
+    const hh = S(36), lw = W * 0.6;
+    box(M, y, W, hh); doc.line(M + lw, y, M + lw, y + hh);
+    let ly = y + S(2);
+    if (logo) {
+      let h = S(16), w = h * logo.w / logo.h;
+      if (w > 62) { w = 62; h = w * logo.h / logo.w; }
+      try { doc.addImage(logo.src, imgFmt(logo.src), M + 2, ly, w, h); ly += h + S(1.5); } catch (e) {}
+    }
+    text(C.name, M + 2, ly, 11, true, [0, 0, 0]); ly += LH(11) + S(0.5);
+    const addrL = wrap(C.address, lw - 4, 6.5);
+    text(addrL, M + 2, ly, 6.5, false, MUTE); ly += addrL.length * LH(6.5) + S(0.5);
+    text('GSTIN: ' + C.gstin, M + 2, ly, 8.5);
+
+    let ry = y + S(2);
+    const rline = (t, size, bold, color) => { text(t, R - 2, ry, size, bold, color, 'right'); ry += LH(size) + S(0.6); };
+    rline('TAX INVOICE', 16, true, NAVY); ry += S(0.5);
+    rline('Invoice No: ' + no, 8.5, true);
+    rline('Date: ' + dmyJs(inv.date), 8.5, false);
+    if (inv.paymentType === 'CREDIT') {
+      rline('Payment: Credit (' + inv.creditDays + ' days)', 8.5, false);
+      rline('Due Date: ' + dmyJs(inv.dueDate), 8.5, true, RED);
+    }
+    if (inv.status === 'ONLINE' && inv.performaNo) rline('Against Performa: ' + inv.performaNo, 8.5, false);
+    y += hh;
+
+    // ---------- billed to ----------
+    const bl = [{ t: inv.customerName, size: 10, bold: true }];
+    if (inv.phone) bl.push({ t: 'Phone: ' + inv.phone, size: 8.5 });
+    if (inv.customerAddress) wrap('Address: ' + String(inv.customerAddress).replace(/\r?\n/g, ', '), W - 4, 8.5)
+      .forEach(t => bl.push({ t: t, size: 8.5 }));
+    if (inv.customerGstin) bl.push({ t: 'GSTIN: ' + inv.customerGstin, size: 8.5 });
+    const bh = S(2) + LH(8.5) + S(1) + bl.reduce((s, l) => s + LH(l.size) + S(0.4), 0) + S(1.5);
+    box(M, y, W, bh);
+    let by0 = y + S(1.5);
+    text('Billed To', M + 2, by0, 8.5, true, NAVY); by0 += LH(8.5) + S(1);
+    bl.forEach(l => { text(l.t, M + 2, by0, l.size, !!l.bold); by0 += LH(l.size) + S(0.4); });
+    y += bh + S(3);
+
+    // ---------- items table ----------
+    const cw = [8, 86, 34, 16, 22, 24];
+    const xs = []; cw.reduce((a, w, i) => { xs[i] = a; return a + w; }, M);
+    const heads = ['#', 'Description', 'SKU Code', 'Qty', 'Rate (Rs.)', 'Amount (Rs.)'];
+    const al = ['center', 'left', 'center', 'center', 'right', 'right'];
+    const colX = i => al[i] === 'center' ? xs[i] + cw[i] / 2 : al[i] === 'right' ? xs[i] + cw[i] - 1.5 : xs[i] + 1.5;
+    const th = S(6.5);
+    doc.setFillColor.apply(doc, NAVY); doc.rect(M, y, W, th, 'F');
+    heads.forEach((h, i) => ctext(h, colX(i), y + th / 2, 8, true, [255, 255, 255], al[i]));
+    y += th;
+    inv.items.forEach((it, n) => {
+      const nm = wrap(it.item, cw[1] - 3, 8.5, true);
+      const rh = Math.max(S(6.2), nm.length * LH(8.5) + S(2.4));
+      cw.forEach((w, i) => box(xs[i], y, w, rh));
+      const mid = y + rh / 2;
+      ctext(n + 1, colX(0), mid, 8.5, false, DARK, 'center');
+      if (nm.length === 1) ctext(nm[0], colX(1), mid, 8.5, true);
+      else text(nm, colX(1), y + S(1.2), 8.5, true);
+      ctext(it.sku, colX(2), mid, 8.5, false, DARK, 'center');
+      ctext(it.qty, colX(3), mid, 8.5, false, DARK, 'center');
+      ctext(fmt(it.price), colX(4), mid, 8.5, false, DARK, 'right');
+      ctext(fmt(it.amount), colX(5), mid, 8.5, false, DARK, 'right');
+      y += rh;
+    });
+
+    // ---------- amount in words + totals ----------
+    y += S(4);
+    text('Amount in words:', M, y, 8.5, true);
+    const words = wrap(inWords(payableAmt), 100, 8.5);
+    text(words, M, y + LH(8.5) + S(0.8), 8.5);
+    const leftEnd = y + LH(8.5) + S(0.8) + words.length * LH(8.5);
+    const lx = M + 112, vx = R - 1.5;
+    const trow = (label, val, bold, size) => {
+      size = size || 8.5;
+      text(label, lx, y, size, bold); text(val, vx, y, size, bold, DARK, 'right');
+      y += LH(size) + S(1.2);
+    };
+    const hr = () => { doc.setDrawColor.apply(doc, NAVY); doc.setLineWidth(0.6); doc.line(lx, y, R, y); y += S(1.2); };
+    trow('Total Quantity', String(totalQty));
+    trow('Subtotal', rs(inv.subtotal));
+    if (Number(inv.discount) > 0) trow('Discount' + (Number(inv.discountPercent) > 0 ? ' (' + Number(inv.discountPercent) + '%)' : ''), '- ' + rs(inv.discount));
+    trow('Taxable Amount', rs(taxable));
+    if (inv.taxType === 'IGST') {
+      trow('IGST (' + taxPct + '%)', rs(taxAmt));
+    } else {
+      const half = Math.round(taxAmt / 2 * 100) / 100;
+      trow('CGST (' + (taxPct / 2) + '%)', rs(half));
+      trow('SGST (' + (taxPct / 2) + '%)', rs(Math.round((taxAmt - half) * 100) / 100));
+    }
+    if (transport > 0) trow('Transport Charge', rs(transport));
+    hr(); trow('Grand Total', rs(grand), true, 11);
+    if (outstanding > 0) { trow('Outstanding', rs(outstanding)); hr(); trow('Total Payable', rs(payableAmt), true, 11); }
+    y = Math.max(y, leftEnd) + S(3);
+
+    // ---------- notes ----------
+    if (inv.notes) {
+      const nl = wrap('Notes: ' + inv.notes, W, 8.5);
+      text(nl, M, y, 8.5); y += nl.length * LH(8.5) + S(2);
+    }
+
+    // ---------- bank details + QR + signature ----------
+    const b = C.bank || {};
+    const rows = [['Account Name:', b.accountName], ['Bank:', b.bankName], ['A/c No.:', b.accountNo],
+                  ['IFSC:', b.ifsc], ['Branch:', b.branch], ['UPI ID:', b.upi]].filter(r => r[1] && String(r[1]).trim());
+    doc.setDrawColor.apply(doc, GREY); doc.setLineWidth(0.2); doc.line(M, y, R, y); y += S(2.5);
+    const bTop = y, qs = S(26);
+    text('Bank Details', M, y, 9, true);
+    let yy = y + LH(9) + S(0.8);
+    rows.forEach(r => { kv(r[0], String(r[1]), M, yy); yy += LH(8.5) + S(0.5); });
+    if (qr) {
+      try {
+        doc.addImage(qr.src, imgFmt(qr.src), M + 100, bTop, qs, qs);
+        text('Scan to pay', M + 100 + qs / 2, bTop + qs + S(0.8), 6.5, false, MUTE, 'center');
+      } catch (e) {}
+    }
+    doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.2); doc.line(R - 60, bTop + S(20), R, bTop + S(20));
+    text('Authorised Signatory', R, bTop + S(21), 8.5, false, DARK, 'right');
+    text(C.name, R, bTop + S(21) + LH(8.5), 8.5, true, [0, 0, 0], 'right');
+    y = Math.max(yy, bTop + qs + S(4.5), bTop + S(28)) + S(3);
+
+    // ---------- terms + footer ----------
+    text('Terms & Conditions', M, y, 8.5, true); y += LH(8.5) + S(0.6);
+    (C.terms || []).forEach((t, i) => { text((i + 1) + '. ' + t, M, y, 6.5, false, MUTE); y += LH(6.5) + S(0.3); });
+    y += S(2);
+    doc.setDrawColor.apply(doc, GREY); doc.line(M, y, R, y); y += S(1.5);
+    text(C.name + ' | GSTIN: ' + C.gstin, 105, y, 6.5, true, [0, 0, 0], 'center'); y += LH(6.5);
+    text(C.address, 105, y, 6.5, false, MUTE, 'center'); y += LH(6.5);
+    text('Phone: ' + C.phone + ' | This is a computer generated invoice.', 105, y, 6.5, false, MUTE, 'center'); y += LH(6.5);
+    return { doc: doc, y: y };
+  }
+
+  // measures at normal size; if it is taller than 1 page, everything is scaled down so it fits
+  async function renderPdf(no, inv, A) {
+    const logo = await loadImg(A.banner), qr = await loadImg(A.qr);
+    let r = drawInvoice(no, inv, A, logo, qr, 1);
+    const maxY = 287;
+    if (r.y > maxY) {
+      const k = Math.max(0.5, (maxY - 10) / (r.y - 10) * 0.98);
+      r = drawInvoice(no, inv, A, logo, qr, k);
+    }
+    return r.doc;
+  }
+
+  function makePdfVector(no, inv, m) {
+    google.script.run.withSuccessHandler(async function (A) {
+      try {
+        const doc = await renderPdf(no, inv, A);
+        const b64 = doc.output('datauristring').split(',')[1];
+        google.script.run.withSuccessHandler(url => pdfDone(m, no, url))
+          .withFailureHandler(() => pdfFallback(no, inv, m))
+          .savePdfBase64(no, inv.customerName, b64);
+      } catch (e) { pdfFallback(no, inv, m); }
+    }).withFailureHandler(() => pdfFallback(no, inv, m)).getPdfAssets(no, inv);
+  }
+
+  // Find by invoice no., customer name or performa no.
+  function findInv() {
+    const q = document.getElementById('findQ').value;
+    if (!q.trim()) return;
+    document.getElementById('findRes').textContent = 'Searching...';
+    google.script.run.withSuccessHandler(function (list) {
+      document.getElementById('findRes').innerHTML = list.length
+        ? list.map(r => r.invoiceNo + ' - ' + r.customer + ' - ' + r.total +
+            (r.performa ? ' - Performa: ' + attr(r.performa) : '') +
+            (r.due ? ' - Due: ' + r.due : '') +
+            (r.pdfUrl ? ' - <a href="' + r.pdfUrl + '" target="_blank">PDF</a>' : '')).join('<br>')
+        : 'No invoice found';
+    }).withFailureHandler(showErr).findInvoice(q);
+  }
+
+  function resetForm() {
+    lines = [];
+    lastPicked = '';
+    ['custName', 'custPhone', 'custGstin', 'custAddress', 'custState', 'custPin', 'notes'].forEach(id => document.getElementById(id).value = '');
+    filledPhone = '';
+    document.getElementById('invDate').value = todayIST();
+    document.getElementById('custMsg').textContent = '';
+    document.getElementById('discountPct').value = '';
+    document.getElementById('taxPct').value = '';
+    document.getElementById('transport').value = '';
+    document.getElementById('outstanding').value = '';
+    sheetDue = '';
+    document.getElementById('payType').value = 'CASH';
+    onPayType();
+    document.getElementById('status').value = 'OFFLINE';
+    document.getElementById('performa').value = '';
+    onStatus();
+    render();
+    document.getElementById('msg').textContent = '';
+    refreshInvNo();
+    clearMemo();
+  }
+
+  function showErr(e) {
+    const m = document.getElementById('msg');
+    m.style.color = 'red';
+    m.textContent = e.message || e;
+  }
+
+  // ================= fast dropdown + search (rows are fetched only when needed) =================
+  const MEMO = {};   // results already fetched open instantly
+
+  function clearMemo() { Object.keys(MEMO).forEach(k => delete MEMO[k]); }
+
+  function ask(fn, args, done, fail) {
+    const key = fn + JSON.stringify(args);
+    if (MEMO[key]) { done(MEMO[key]); return; }
+    const run = google.script.run
+      .withSuccessHandler(function (res) { MEMO[key] = res; done(res); })
+      .withFailureHandler(fail || showErr);
+    run[fn].apply(run, args);
+  }
+
+  function dropdown(input, fn, extra, label, pick) {
+    const box = document.createElement('div');
+    box.className = 'drop no-print';
+    document.body.appendChild(box);
+    let timer, seq = 0;
+
+    function hide() { clearTimeout(timer); seq++; box.style.display = 'none'; }
+
+    function place() {
+      const r = input.getBoundingClientRect();
+      box.style.left = (r.left + window.scrollX) + 'px';
+      box.style.top = (r.bottom + window.scrollY) + 'px';
+      box.style.width = r.width + 'px';
+    }
+
+    function row(text, click) {
+      const d = document.createElement('div');
+      d.textContent = text;
+      if (click) d.onmousedown = function (e) { e.preventDefault(); hide(); click(); };
+      box.appendChild(d);
+    }
+
+    function show() {
+      const q = input.value.trim(), my = ++seq;
+      place();
+      box.style.display = 'block';
+      box.innerHTML = '';
+      row('Searching...');
+      ask(fn, [q].concat(extra), function (list) {
+        if (my !== seq) return;
+        box.innerHTML = '';
+        if (!list.length) row('No result');
+        list.forEach(x => row(label(x), () => pick(x, list)));
+      }, function (e) { hide(); showErr(e); });
+    }
+
+    input.addEventListener('focus', show);
+    input.addEventListener('click', show);
+    input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(show, 250); });
+    input.addEventListener('blur', hide);
+    input.addEventListener('keydown', function (e) { if (e.key === 'Escape' || e.key === 'Enter') hide(); });
+  }
+
+  function itemLabel(i) {
+    return i.sku + ' | ' + i.item + (i.options[0] ? ' (' + i.options[0] + ')' : '') + ' | Remaining: ' + remText(i.remaining);
+  }
+
+  function addLine(f) {
+    lines.push({
+      sku: f.sku, item: f.item, category: f.category, hsn: f.hsn || '',
+      options: f.options, option: f.options[0] || '',
+      price: f.price, qty: '', remaining: f.remaining   // qty starts blank
+    });
+    document.getElementById('itemSearch').value = '';
+    document.getElementById('msg').textContent = '';
+    render();
+  }
+
+  // Enter / Add button
+  function addFromSearch() {
+    const box = document.getElementById('itemSearch');
+    const q = box.value.trim();
+    if (!q) return;
+    ask('searchItems', [q], function (items) {
+      if (box.value.trim() !== q) return;
+      const low = q.toLowerCase();
+      const f = items.find(i => i.sku.toLowerCase() === low) ||
+                items.find(i => i.item.toLowerCase() === low) ||
+                (items.length === 1 ? items[0] : null);
+      if (f) addLine(f); else showErr({ message: items.length ? 'Select the item from the list' : 'Item not found' });
+    });
+  }
+
+  // Updates the Remaining column of the items on screen
+  function refreshRemaining() {
+    if (!lines.length) return;
+    google.script.run.withSuccessHandler(function (map) {
+      lines.forEach(l => { if (map[l.sku]) l.remaining = map[l.sku].remaining; });
+      render();
+    }).withFailureHandler(showErr).itemsBySku(lines.map(l => l.sku));
+  }
+
+  function setupSearch() {
+    const el = id => document.getElementById(id);
+    dropdown(el('itemSearch'), 'searchItems', [], itemLabel, addLine);
+    dropdown(el('custName'), 'searchCustomers', ['name'],
+      c => c.name + (c.phone ? ' | ' + c.phone : ''), c => { CUSTOMERS = [c]; fillCustomer(c); });
+    dropdown(el('custPhone'), 'searchCustomers', ['phone'],
+      c => c.phone + ' | ' + c.name, c => { CUSTOMERS = [c]; fillCustomer(c); });
+    dropdown(el('custGstin'), 'searchCustomers', ['gstin'],
+      c => (c.gstin || '-') + ' | ' + c.name, c => { CUSTOMERS = [c]; fillCustomer(c); });
+    dropdown(el('performa'), 'searchPerformas', [], performaLabel, (p, list) => {
+      PERFORMAS = list;
+      el('performa').value = performaLabel(p);
+      pickPerforma(p.no);
+    });
+  }
+
+  // Typed by hand (not picked from the list): fetch matching customers, then apply the same rules
+  function lookup(id, field, apply) {
+    const value = document.getElementById(id).value.trim();
+    custNote('');
+    if (!value) return;
+    ask('searchCustomers', [value, field], function (list) {
+      if (document.getElementById(id).value.trim() !== value) return;
+      CUSTOMERS = list;
+      apply();
+    });
+  }
+  function lookupByName() { lookup('custName', 'name', matchByName); }
+  function lookupByPhone() { if (phoneKey(document.getElementById('custPhone').value).length === 10) lookup('custPhone', 'phone', matchByPhone); }
+  function lookupByGstin() { if (gstinKey(document.getElementById('custGstin').value).length >= 15) lookup('custGstin', 'gstin', matchByGstin); }
+
+  // ================= camera scan =================
+  let scanner = null, lastCode = '', lastSeen = 0, scanBusy = false;
+
+  function scanStatus(text, color) {
+    const s = document.getElementById('scanStatus');
+    s.textContent = text;
+    s.style.color = color || '#555';
+  }
+
+  // Same item again => Qty + 1
+  function addScanned(f) {
+    let line = lines.find(l => l.sku === f.sku && l.item === f.item);
+    if (line) {
+      line.qty = (Number(line.qty) || 0) + 1;
+    } else {
+      line = {
+        sku: f.sku, item: f.item, category: f.category, hsn: f.hsn || '',
+        options: f.options, option: f.options[0] || '',
+        price: f.price, qty: 1, remaining: f.remaining
+      };
+      lines.push(line);
+    }
+    render();
+    scanStatus(f.item + '  |  Qty ' + line.qty, 'green');
+    if (navigator.vibrate) navigator.vibrate(100);
+  }
+
+  // Several items with the same name: the user picks one
+  function chooseItem(list) {
+    const box = document.getElementById('scanChoices');
+    scanStatus('Select the item', '#1f3a5f');
+    const done = () => { box.innerHTML = ''; scanBusy = false; };
+    list.forEach(f => {
+      const b = document.createElement('button');
+      b.textContent = itemLabel(f);
+      b.onclick = () => { done(); addScanned(f); };
+      box.appendChild(b);
+    });
+    const c = document.createElement('button');
+    c.textContent = 'Cancel';
+    c.onclick = () => { done(); scanStatus('Point the camera at a barcode'); };
+    box.appendChild(c);
+  }
+
+  function onScan(code) {
+    const now = Date.now();
+    const repeat = code === lastCode && now - lastSeen < 1500;   // same barcode still in view
+    lastCode = code; lastSeen = now;
+    if (repeat || scanBusy) return;
+    scanBusy = true;
+    scanStatus('Searching ' + code + '...');
+    ask('scanItem', [code], function (list) {
+      if (list.length > 1) { chooseItem(list); return; }
+      scanBusy = false;
+      if (list.length) addScanned(list[0]);
+      else scanStatus('Item not found: ' + code, 'red');
+    }, function (e) {
+      scanBusy = false;
+      scanStatus(e.message || String(e), 'red');
+    });
+  }
+
+  function startScan() {
+    if (scanner) return;
+    document.getElementById('scanPanel').style.display = 'block';
+    document.getElementById('scanChoices').innerHTML = '';
+    if (!window.Html5Qrcode) { scanStatus('Scanner did not load. Check internet and refresh.', 'red'); return; }
+    scanStatus('Point the camera at a barcode');
+    lastCode = ''; scanBusy = false;
+    scanner = new Html5Qrcode('scanBox');
+    scanner.starting = scanner.start({ facingMode: 'environment' }, {
+      fps: 15,
+      qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(h * 0.5) }),
+      videoConstraints: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+    }, onScan).catch(err => scanStatus('Camera did not start: ' + err, 'red'));
+  }
+
+  async function stopScan() {
+    const s = scanner;
+    if (s) {
+      await s.starting;
+      try { await s.stop(); s.clear(); } catch (e) { /* camera never started */ }
+      scanner = null;
+    }
+    document.getElementById('scanPanel').style.display = 'none';
+  }
+</script>
+<style>
+  /* ===== TABLET + MOBILE (screen only, no effect on print) ===== */
+  @media screen and (max-width: 1024px) {
+    .wrap { margin: 10px; padding: 16px; }
+    input, select, textarea { font-size: 16px; min-height: 42px; }  /* 16px = no auto-zoom on iPhone */
+    button { min-height: 42px; }
+    .totals select { width: 250px; max-width: 70%; }
+    #tbl td { padding: 5px 4px; }
+    #tbl td input { min-width: 64px; }
+    #company img { max-width: 100%; }
+    #findRes { line-height: 2.2; overflow-wrap: anywhere; }
+  }
+
+  /* ===== MOBILE ===== */
+  @media screen and (max-width: 600px) {
+    .wrap { margin: 0; padding: 12px; border-radius: 0; box-shadow: none; }
+
+    /* Header: stack everything vertically */
+    table.head, table.head tbody, table.head tr { display: block; width: 100%; }
+    table.head td { display: block; width: 100% !important; }
+    table.head tr + tr td { margin-top: 8px; }
+    table.head h1 { text-align: left !important; font-size: 22px; margin-bottom: 8px; }
+    #company img { width: 100% !important; max-width: 300px; height: auto !important; }
+    table.head td > div[style*="grid"] { grid-template-columns: minmax(0, 1fr) !important; }
+    #custAddress { grid-column: auto !important; }
+
+    /* Item search */
+    .add-row { flex-direction: column; }
+    .add-row input { flex: none; width: 100%; }
+
+    /* Items: each item as a card */
+    #tbl, #tbl tbody { display: block; width: 100%; }
+    #tbl thead { display: none; }
+    #tbl tr {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px;
+      position: relative; border: 1px solid #cfd6df; border-radius: 8px;
+      padding: 10px; margin-bottom: 10px;
+    }
+    #tbl td { display: block; border: 0; padding: 0; text-align: left; }
+    #tbl td:nth-child(1) { display: none; }
+    #tbl td:nth-child(2) { grid-column: 1 / -1; order: 1; padding-right: 48px; min-height: 42px; }
+    #tbl td:nth-child(4) { order: 2; }
+    #tbl td:nth-child(5) { order: 3; }
+    #tbl td:nth-child(3) { order: 4; }
+    #tbl td:nth-child(6) { order: 5; }
+    #tbl td:nth-child(7) {
+      order: 6; grid-column: 1 / -1; display: flex; justify-content: space-between;
+      border-top: 1px dashed #cfd6df; padding-top: 8px; font-weight: bold;
+    }
+    #tbl td:nth-child(8) { position: absolute; top: 8px; right: 8px; }
+    #tbl td:nth-child(8) button { width: 42px; }
+    #tbl td:nth-child(3)::before { content: "SKU Code: "; color: #777; font-size: 12px; }
+    #tbl td:nth-child(4)::before { content: "Qty"; }
+    #tbl td:nth-child(5)::before { content: "Rate"; }
+    #tbl td:nth-child(6)::before { content: "Remaining: "; color: #777; font-size: 12px; font-weight: normal; }
+    #tbl td:nth-child(7)::before { content: "Amount"; }
+    #tbl td:nth-child(4)::before, #tbl td:nth-child(5)::before {
+      display: block; color: #555; font-size: 12px; margin-bottom: 3px;
+    }
+    #tbl td input { width: 100%; text-align: left; }
+
+    /* Totals */
+    .bottom { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+    .totals div { gap: 10px; }
+    .totals input { width: 120px; }
+    .totals select { width: auto; flex: 1; min-width: 0; text-align: left; }
+
+    /* Bank, terms, signature */
+    #bankBox > div { flex-direction: column; align-items: stretch !important; }
+    .foot { flex-direction: column; }
+
+    /* Buttons: Save at full width */
+    .actions { display: grid; grid-template-columns: 1fr 1fr; }
+    .actions #saveBtn { grid-column: 1 / -1; }
+    #msg { text-align: center; overflow-wrap: anywhere; }
+  }
+</style>
+</body>
+</html>
