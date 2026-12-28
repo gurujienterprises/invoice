@@ -4,9 +4,163 @@
   <base target="_top">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Guruji Enterprises Tax Invoice</title>
+  <title>Tax Invoice - Guruji Enterprises</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <script>
+  // =====================================================================
+  // SERVER CONNECTION (Apps Script API)
+  // =====================================================================
+  (function () {
+    // >>> TAX INVOICE wale Apps Script ka /exec URL (PI wala nahi) <<<
+    const API_URL = 'https://script.google.com/macros/s/AKfycbxJfd2nIAxx_1An0T_0omDezzTyaHZfwjZsB8P8ZXGrlflsDI4qfajd_opGGMjuiZb6/exec';
+
+    // Inki copy browser mein rehti hai: pehle wahi dikhti hai, phir server se taaza
+    const CACHED = ['getCompany', 'getItems', 'getCustomers', 'getPerformas'];
+    const P = 'ti_';   // PI system 'gi_' use karta hai, isliye dono ka login alag rehta hai
+    const store = {
+      get(k) { try { return localStorage.getItem(P + k); } catch (e) { return null; } },
+      set(k, v) { try { localStorage.setItem(P + k, v); } catch (e) {} },
+      clear() {
+        try { Object.keys(localStorage).filter(k => k.startsWith(P)).forEach(k => localStorage.removeItem(k)); }
+        catch (e) {}
+      }
+    };
+
+    // Badi list ke liye IndexedDB (localStorage chhota padta hai)
+    const db = (function () {
+      let opening = null;
+      function open() {
+        if (!opening) opening = new Promise((ok, no) => {
+          const r = indexedDB.open('tax_invoice', 1);
+          r.onupgradeneeded = () => r.result.createObjectStore('kv');
+          r.onsuccess = () => ok(r.result);
+          r.onerror = () => no(r.error);
+        });
+        return opening;
+      }
+      async function tx(mode, work) {
+        try {
+          const d = await open();
+          return await new Promise((ok, no) => {
+            const q = work(d.transaction('kv', mode).objectStore('kv'));
+            q.onsuccess = () => ok(q.result);
+            q.onerror = () => no(q.error);
+          });
+        } catch (e) { return undefined; }   // copy na ban paye to bhi kaam chalta hai
+      }
+      return {
+        get: k => tx('readonly', s => s.get(k)),
+        set: (k, v) => tx('readwrite', s => s.put(v, k)),
+        clear: () => tx('readwrite', s => s.clear())
+      };
+    })();
+
+    let pw = store.get('pw') || '';
+    let loginMsg = '', loginWait = null, pending = null;
+
+    function login() {
+      if (!loginWait) loginWait = new Promise(done => {
+        const d = document.createElement('div');
+        d.className = 'modal no-print';
+        d.style.display = 'flex';
+        d.innerHTML = '<form class="box" style="max-width:340px"><h3>Login</h3>' +
+          '<p style="color:#c0392b;font-size:13px;margin:4px 0"></p>' +
+          '<input type="password" placeholder="Password" autocomplete="current-password">' +
+          '<div class="btns"><button class="primary">Login</button></div></form>';
+        d.querySelector('p').textContent = loginMsg;
+        const input = d.querySelector('input');
+        d.querySelector('form').onsubmit = e => {
+          e.preventDefault();
+          if (!input.value.trim()) return;
+          pw = input.value.trim();
+          d.remove();
+          loginWait = null;
+          done();
+        };
+        document.body.appendChild(d);
+        input.focus();
+      });
+      return loginWait;
+    }
+
+    function showDoer(email) {
+      const el = document.getElementById('doer');
+      if (el) el.textContent = email ? 'Doer: ' + email : '';
+    }
+
+    async function call(fn, args, reqId) {
+      if (!/^https:\/\/script\.google\.com\//.test(API_URL)) throw new Error('index.html mein API_URL paste karein');
+      for (;;) {
+        if (!pw) { await login(); continue; }
+        const used = pw;
+        let out;
+        try {
+          // Content-Type header jaan-boojh kar nahi lagaya, warna Apps Script par CORS error aata hai
+          const r = await fetch(API_URL, {
+            method: 'POST',
+            body: JSON.stringify({ password: used, fn: fn, args: args, reqId: reqId })
+          });
+          out = await r.json();
+        } catch (e) {
+          throw new Error('Server se connection nahi hua. Internet aur deployment (Anyone access) check karein.');
+        }
+        if (out.ok) { store.set('pw', used); loginMsg = ''; showDoer(out.user); return out.data; }
+        if (!out.auth) throw new Error(out.error);
+        if (pw === used) { pw = ''; store.clear(); db.clear(); loginMsg = 'Password galat hai, dobara daalein'; }
+      }
+    }
+
+    function defaultFail(e) {
+      const m = document.getElementById('msg');
+      if (m) { m.style.color = 'red'; m.textContent = e.message || e; }
+    }
+
+    async function run(fn, args, ok, fail) {
+      ok = ok || (() => {});
+      fail = fail || defaultFail;
+      try {
+        const cached = CACHED.includes(fn);
+        const old = cached && pw ? await db.get(fn) : null;
+        if (old) ok(JSON.parse(old));
+
+        // Net tootne par dobara Save dabane se duplicate invoice na bane
+        let reqId;
+        if (fn === 'saveInvoice') {
+          const key = JSON.stringify(args);
+          if (!pending || pending.key !== key) pending = { key: key, id: crypto.randomUUID() };
+          reqId = pending.id;
+        }
+
+        const data = await call(fn, args, reqId);
+        if (fn === 'saveInvoice') pending = null;
+        if (cached) {
+          const txt = JSON.stringify(data);
+          if (txt === old) return;
+          db.set(fn, txt);
+        }
+        ok(data);
+      } catch (e) {
+        fail(e);
+      }
+    }
+
+    // google.script.run jaisa hi kaam karta hai
+    function runner(ok, fail) {
+      return new Proxy({}, {
+        get(_, name) {
+          if (name === 'withSuccessHandler') return f => runner(f, fail);
+          if (name === 'withFailureHandler') return f => runner(ok, f);
+          return (...args) => { run(name, args, ok, fail); };
+        }
+      });
+    }
+
+    window.google = { script: { run: runner() } };
+    window.apiLogout = async () => { store.clear(); await db.clear(); location.reload(); };
+  })();
+  </script>
+
   <style>
     * { box-sizing: border-box; }
     body { font-family: Arial, sans-serif; margin: 0; background: #f2f4f7; color: #222; }
@@ -25,7 +179,8 @@
     .center { text-align: center; }
     .sm { font-size: 11px; color: #777; }
     .add-row { display: flex; gap: 8px; margin-top: 16px; }
-    .add-row input { flex: 1; }
+    .add-row input { flex: 1; min-width: 0; }
+    .add-row button { flex: none; white-space: nowrap; }
     button { padding: 9px 16px; border: 0; border-radius: 4px; cursor: pointer; font-size: 14px; }
     .primary { background: #1f3a5f; color: #fff; }
     .danger { background: #c0392b; color: #fff; padding: 4px 9px; }
@@ -38,6 +193,7 @@
     .foot { display: flex; justify-content: space-between; gap: 20px; margin-top: 20px; font-size: 12px; color: #555; }
     .sign { text-align: right; padding-top: 30px; }
     .actions { margin-top: 20px; display: flex; gap: 10px; justify-content: flex-end; }
+    #doer { margin-right: auto; align-self: center; font-size: 13px; color: #555; overflow-wrap: anywhere; }
     #msg { margin-top: 10px; font-size: 14px; text-align: right; }
     .find { margin-top: 24px; padding-top: 14px; border-top: 1px dashed #bbb; }
     .find .row { display: flex; gap: 8px; }
@@ -45,19 +201,18 @@
     .drop { display: none; position: absolute; z-index: 50; max-height: 280px; overflow: auto; background: #fff; border: 1px solid #aab; box-shadow: 0 4px 12px rgba(0,0,0,.2); font-size: 14px; }
     .drop div { padding: 8px 10px; border-bottom: 1px solid #eee; cursor: pointer; }
     .drop div:hover { background: #e8eef7; }
-    /* Camera scan screen */
-    #scanPanel { display: none; position: fixed; inset: 0; background: #fff; z-index: 90; padding: 12px; text-align: center; overflow: auto; }
-    #scanBox { max-width: 500px; margin: 0 auto; }
-    #scanStatus { font-size: 18px; font-weight: bold; margin: 14px 0; }
-    #scanChoices { max-width: 500px; margin: 0 auto 14px; }
-    #scanChoices button { display: block; width: 100%; margin-bottom: 8px; text-align: left; }
+    .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; z-index: 100; padding: 16px; }
+    .modal .box { background: #fff; border-radius: 8px; padding: 20px; width: 100%; max-width: 520px; max-height: 85vh; overflow: auto; }
+    .modal .btns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+    #scanNote { font-size: 16px; font-weight: bold; text-align: center; }
+
     /* A4 portrait, margin 0 => the browser header/footer (date, title, URL, page no.) is not printed */
     @page { size: A4 portrait; margin: 0; }
     @media print {
       * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
       html, body { background: #fff; width: 210mm; }
       .wrap { box-shadow: none; margin: 0; max-width: none; padding: 8mm 10mm; border-radius: 0; }
-      .no-print, .add-row, .danger, .col-del, .col-rem { display: none !important; }
+      .no-print, .modal, .add-row, .danger, .col-del, .col-rem { display: none !important; }
       .empty-print { display: none !important; }
       input, select, textarea { border: none; padding: 0; background: transparent; appearance: none; -webkit-appearance: none; resize: none; }
       input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
@@ -75,6 +230,87 @@
       .bottom { margin-top: 8px; }
       .foot { margin-top: 10px; font-size: 11px; }
       .sign { padding-top: 14px; }
+    }
+
+    /* ===== TABLET + MOBILE (screen only, no effect on print) ===== */
+    @media screen and (max-width: 1024px) {
+      .wrap { margin: 10px; padding: 16px; }
+      input, select, textarea { font-size: 16px; min-height: 42px; }  /* 16px = no auto-zoom on iPhone */
+      button { min-height: 42px; }
+      .totals select { width: 250px; max-width: 70%; }
+      #tbl td { padding: 5px 4px; }
+      #tbl td input { min-width: 64px; }
+      #company img { max-width: 100%; }
+      #findRes { line-height: 2.2; overflow-wrap: anywhere; }
+    }
+
+    /* ===== MOBILE ===== */
+    @media screen and (max-width: 600px) {
+      .wrap { margin: 0; padding: 12px; border-radius: 0; box-shadow: none; }
+
+      /* Header: stack everything vertically */
+      table.head, table.head tbody, table.head tr { display: block; width: 100%; }
+      table.head td { display: block; width: 100% !important; }
+      table.head tr + tr td { margin-top: 8px; }
+      table.head h1 { text-align: left !important; font-size: 22px; margin-bottom: 8px; }
+      #company img { width: 100% !important; max-width: 300px; height: auto !important; }
+      table.head td > div[style*="grid"] { grid-template-columns: minmax(0, 1fr) !important; }
+      #custAddress { grid-column: auto !important; }
+
+      /* Item search */
+      .add-row { flex-direction: column; }
+      .add-row input { flex: none; width: 100%; }
+
+      /* Items: each item as a card */
+      #tbl, #tbl tbody { display: block; width: 100%; }
+      #tbl thead { display: none; }
+      #tbl tr {
+        display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px;
+        position: relative; border: 1px solid #cfd6df; border-radius: 8px;
+        padding: 10px; margin-bottom: 10px;
+      }
+      #tbl td { display: block; border: 0; padding: 0; text-align: left; }
+      #tbl td:nth-child(1) { display: none; }
+      #tbl td:nth-child(2) { grid-column: 1 / -1; order: 1; padding-right: 48px; min-height: 42px; }
+      #tbl td:nth-child(4) { order: 2; }
+      #tbl td:nth-child(5) { order: 3; }
+      #tbl td:nth-child(3) { order: 4; }
+      #tbl td:nth-child(6) { order: 5; }
+      #tbl td:nth-child(7) {
+        order: 6; grid-column: 1 / -1; display: flex; justify-content: space-between;
+        border-top: 1px dashed #cfd6df; padding-top: 8px; font-weight: bold;
+      }
+      #tbl td:nth-child(8) { position: absolute; top: 8px; right: 8px; }
+      #tbl td:nth-child(8) button { width: 42px; }
+      #tbl td:nth-child(3)::before { content: "SKU Code: "; color: #777; font-size: 12px; }
+      #tbl td:nth-child(4)::before { content: "Qty"; }
+      #tbl td:nth-child(5)::before { content: "Rate"; }
+      #tbl td:nth-child(6)::before { content: "Remaining: "; color: #777; font-size: 12px; font-weight: normal; }
+      #tbl td:nth-child(7)::before { content: "Amount"; }
+      #tbl td:nth-child(4)::before, #tbl td:nth-child(5)::before {
+        display: block; color: #555; font-size: 12px; margin-bottom: 3px;
+      }
+      #tbl td input { width: 100%; text-align: left; }
+
+      /* Totals */
+      .bottom { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+      .totals div { gap: 10px; }
+      .totals input { width: 120px; }
+      .totals select { width: auto; flex: 1; min-width: 0; text-align: left; }
+
+      /* Bank, terms, signature */
+      #bankBox > div { flex-direction: column; align-items: stretch !important; }
+      .foot { flex-direction: column; }
+
+      /* Buttons: Doer and Save at full width */
+      .actions { display: grid; grid-template-columns: 1fr 1fr 1fr; }
+      .actions #doer, .actions #saveBtn { grid-column: 1 / -1; }
+      #msg { text-align: center; overflow-wrap: anywhere; }
+
+      /* Popup */
+      .modal { padding: 10px; }
+      .modal .box { padding: 14px; }
+      .modal .btns button { width: 100%; }
     }
   </style>
 </head>
@@ -128,9 +364,9 @@
   </table>
 
   <div class="add-row no-print">
-    <input autocomplete="off" id="itemSearch" placeholder="Search item by SKU or name, then press Enter / Add">
+    <input autocomplete="off" id="itemSearch" placeholder="Items load ho rahe hain...">
     <button class="primary" onclick="addFromSearch()">+ Add Item</button>
-    <button class="primary" onclick="startScan()">📷 Camera Scan</button>
+    <button class="primary" onclick="openCam()">📷 Scan</button>
   </div>
 
   <table id="tbl">
@@ -166,6 +402,7 @@
       <div id="roundRow"><span>Round Off</span><span id="roundOff">0.00</span></div>
       <div class="grand"><span>Grand Total</span><span id="grand">0.00</span></div>
       <div id="outstandingRow"><span>Outstanding</span><input type="number" id="outstanding" value="" min="0" step="any" placeholder="Optional" oninput="calc()"></div>
+      <div id="advanceRow"><span>Advance Received</span><input type="number" id="advance" value="" min="0" step="any" placeholder="Optional" oninput="calc()"></div>
       <div id="payableRow" class="grand"><span>Total Payable</span><span id="payable">0.00</span></div>
     </div>
   </div>
@@ -184,6 +421,8 @@
   <div class="sm" style="text-align:center;margin-top:16px;border-top:1px solid #ccc;padding-top:8px" id="footAddr"></div>
 
   <div class="actions no-print">
+    <span id="doer"></span>
+    <button onclick="if (confirm('Logout karein?')) apiLogout()">Logout</button>
     <button onclick="resetForm()">New</button>
     <button onclick="window.print()">Print</button>
     <button class="primary" id="saveBtn" onclick="save()">Save Invoice</button>
@@ -201,52 +440,20 @@
 
 </div>
 
-<div class="no-print" id="scanPanel">
-  <div id="scanBox"></div>
-  <div id="scanStatus"></div>
-  <div id="scanChoices"></div>
-  <button class="primary" onclick="stopScan()">Done</button>
+<div class="modal no-print" id="scanModal">
+  <div class="box">
+    <h3>Barcode scan karein</h3>
+    <div id="scanView"></div>
+    <p id="scanNote"></p>
+    <div class="btns"><button class="primary" onclick="closeCam()">Ho gaya</button></div>
+  </div>
 </div>
 
 <script>
-  // ================= connection to Apps Script when this page is opened from GitHub =================
-  // >>> Tax Invoice project ka /exec URL yahan daalein <<<
-  const API_URL = 'https://script.google.com/macros/s/AKfycbx8HqJNMlp3HjY19qLwd6hC2seLTTWIcN6Ut0cjxNaA69iKmrd0Bhm0Wzx6iSCHdnQV/exec';
-
-  async function apiCall(fn, args) {
-    if (API_URL.indexOf('https://') !== 0) throw new Error('index.html mein API_URL daalein');
-    let key = localStorage.getItem('taxAppKey');
-    if (!key) {
-      key = prompt('Enter Tax Invoice app password') || '';
-      localStorage.setItem('taxAppKey', key);
-    }
-    const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ key: key, fn: fn, args: args }) });
-    const out = await res.json();
-    if (out.error) {
-      if (out.error === 'Wrong password') localStorage.removeItem('taxAppKey');
-      throw new Error(out.error + (out.error === 'Wrong password' ? '. Refresh the page.' : ''));
-    }
-    return out.result;
-  }
-
-  function makeRunner(ok, fail) {
-    return new Proxy({}, { get: (_, name) => {
-      if (name === 'withSuccessHandler') return f => makeRunner(f, fail);
-      if (name === 'withFailureHandler') return f => makeRunner(ok, f);
-      return (...args) => apiCall(name, args).then(r => ok && ok(r), e => (fail || showErr)(e));
-    } });
-  }
-
-  if (!window.google || !window.google.script) {
-    window.google = { script: { get run() { return makeRunner(); } } };
-  }
-
-  let ITEMS = [];
   let lines = [];
-  let SAC = '';
-  let PERFORMAS = [];
   let lastPicked = '';
-  let CUSTOMERS = [];
+  let picked = null;      // chuna hua performa { no, name }
+  let CUSTOMERS = [];     // abhi ke match ke liye customers
   let filledPhone = '';   // phone number that came from auto-fill
   let sheetDue = '';      // due date from performa column R
 
@@ -267,7 +474,6 @@
     document.getElementById('custState').innerHTML += STATES.map(s => '<option value="' + s + '">' + s + '</option>').join('');
 
     google.script.run.withSuccessHandler(function (c) {
-      SAC = c.sac;
       document.getElementById('company').innerHTML = (c.bannerUri
         // >>> SCREEN LOGO SIZE: change height / width here to make the logo smaller or bigger <<<
         ? '<img src="' + c.bannerUri + '" style="height:80px;width:330px;object-fit:contain;display:block;margin-bottom:6px" onerror="this.style.display=\'none\'">'
@@ -279,11 +485,12 @@
       document.getElementById('terms').innerHTML = c.terms.map((t, i) => (i + 1) + '. ' + t).join('<br>');
       document.getElementById('signName').textContent = c.name;
       document.getElementById('bankBox').innerHTML = bankHtml(c);
-      render();
-    }).getCompany();
+    }).withFailureHandler(showErr).getCompany();
 
+    calc();
     setupSearch();
     refreshInvNo();
+    loadLists(true);
 
     document.getElementById('itemSearch').addEventListener('keydown', function (e) {
       if (e.key === 'Enter') addFromSearch();
@@ -305,18 +512,18 @@
   // Fits the content on 1 A4 page before printing (slightly smaller when there are many items)
   function fitPrint() {
     const wrap = document.querySelector('.wrap');
+    const has = id => Number(document.getElementById(id).value) > 0;
     const rows = Math.max(lines.length, 1);
     const hasNotes = document.getElementById('notes').value.trim() ? 100 : 0;
     const hasCredit = document.getElementById('payType').value === 'CREDIT' ? 120 : 0;
-    const extra = (Number(document.getElementById('transport').value) > 0 ? 20 : 0) +
-                  (Number(document.getElementById('outstanding').value) > 0 ? 55 : 0);
+    const extra = (has('transport') ? 20 : 0) + (has('outstanding') ? 20 : 0) + (has('advance') ? 20 : 0) +
+                  (has('outstanding') || has('advance') ? 35 : 0);
     const hasPerforma = document.getElementById('status').value === 'ONLINE' ? 60 : 0;
     const z = Math.max(0.5, Math.min(1, 975 / (860 + rows * 38 + hasNotes + hasCredit + hasPerforma + extra)));
     wrap.style.zoom = z;
     wrap.style.width = (100 / z) + '%';
     document.getElementById('notesBox').classList.toggle('empty-print', !document.getElementById('notes').value.trim());
-    const noDisc = !(Number(document.getElementById('discountPct').value) > 0);
-    ['discPctRow', 'discAmtRow'].forEach(id => document.getElementById(id).classList.toggle('empty-print', noDisc));
+    ['discPctRow', 'discAmtRow'].forEach(id => document.getElementById(id).classList.toggle('empty-print', !has('discountPct')));
     // Round Off line is always hidden in print
     document.getElementById('roundRow').classList.add('empty-print');
     ['custState', 'custPin'].forEach(id => document.getElementById(id).classList.toggle('empty-print', !document.getElementById(id).value));
@@ -339,19 +546,124 @@
     calcDue();
   }
 
+  // =====================================================================
+  // LISTS IN THE BROWSER (search server par nahi jati, isliye turant hoti hai)
+  // =====================================================================
+  let ITEMS = [], itemIndex = [], itemsReady = false;
+  let ALL_CUST = [], custReady = false;
+  let PERFORMAS = [], perfReady = false;
+  let listsAt = 0;
+
+  function clean(s) { return String(s === null || s === undefined ? '' : s).trim().toLowerCase(); }
+  function noZero(s) { return s.replace(/^0+/, ''); }
+
+  function loadLists(force) {
+    if (!force && Date.now() - listsAt < 60000) return;
+    listsAt = Date.now();
+    loadItems();
+    loadCustomers();
+    loadPerformas();
+  }
+
+  function loadItems() {
+    google.script.run.withSuccessHandler(function (rows) {
+      ITEMS = rows.map(r => ({ sku: r[0], item: r[1], category: r[2], price: r[3], hsn: r[4], remaining: r[5], options: r[6], barcode: r[7] }));
+      itemIndex = ITEMS.map(i => ({
+        i: i, sku: clean(i.sku), code: clean(i.barcode), name: clean(i.item),
+        all: [i.sku, i.barcode, i.item, i.category].concat(i.options).map(clean).join(' ')
+      }));
+      itemsReady = true;
+      document.getElementById('itemSearch').placeholder =
+        'SKU / naam likhein ya barcode scan karein (' + ITEMS.length + ' items)';
+      // screen par jo items hain unka Remaining taaza karo
+      const trs = document.querySelector('#tbl tbody').rows;
+      lines.forEach((l, n) => {
+        const f = ITEMS.find(x => x.sku === l.sku);
+        if (!f) return;
+        l.remaining = f.remaining;
+        const cell = trs[n] && trs[n].querySelector('.col-rem');
+        if (cell) cell.textContent = remText(f.remaining);
+      });
+    }).withFailureHandler(showErr).getItems();
+  }
+
+  function loadCustomers() {
+    google.script.run.withSuccessHandler(function (list) { ALL_CUST = list; custReady = true; })
+      .withFailureHandler(showErr).getCustomers();
+  }
+
+  function loadPerformas() {
+    google.script.run.withSuccessHandler(function (list) { PERFORMAS = list; perfReady = true; })
+      .withFailureHandler(showErr).getPerformas();
+  }
+
+  // list mein se q dhundho: pura match pehle, phir shuru se match, phir beech mein
+  function rank(list, get, q, max) {
+    const out = [];
+    list.forEach(x => {
+      const v = get(x);
+      if (v.includes(q)) out.push({ x: x, s: v === q ? 0 : v.startsWith(q) ? 1 : 2 });
+    });
+    return out.sort((a, b) => a.s - b.s).slice(0, max).map(o => o.x);
+  }
+
+  // Ye teeno: null = list abhi load nahi hui (tab server se search hoti hai)
+  function localItems(text) {
+    if (!itemsReady) return null;
+    const q = clean(text);
+    if (!q) return ITEMS.slice(0, 20);
+    const words = q.split(/\s+/);
+    const score = x => x.sku === q || x.code === q ? 0 : x.sku.startsWith(q) ? 1 : x.name.startsWith(q) ? 2 : 3;
+    return itemIndex.filter(x => words.every(w => x.all.includes(w)))
+      .map(x => ({ i: x.i, s: score(x) }))
+      .sort((a, b) => a.s - b.s).slice(0, 30).map(x => x.i);
+  }
+
+  function localCustomers(text, field) {
+    if (!custReady) return null;
+    const q = clean(text);
+    if (!q) return ALL_CUST.slice(0, 20);
+    if (field !== 'phone') return rank(ALL_CUST, c => clean(c[field]), q, 20);
+    const digits = phoneKey(q);
+    return digits ? rank(ALL_CUST, c => phoneKey(c.phone), digits, 20) : [];
+  }
+
+  function localPerformas(text) {
+    if (!perfReady) return null;
+    const q = clean(text);
+    return q ? rank(PERFORMAS, p => clean(performaLabel(p)), q, 20) : PERFORMAS.slice(0, 20);
+  }
+
+  // Poora SKU ya barcode match
+  function localByCode(text) {
+    const k = clean(text);
+    if (!k || !itemsReady) return null;
+    let f = itemIndex.find(x => x.sku === k) || itemIndex.find(x => x.code === k);
+    if (!f && /^\d{8,}$/.test(k)) {   // Sheet barcode ke shuru ka 0 hata deti hai
+      const m = itemIndex.filter(x => noZero(x.code) === noZero(k) || noZero(x.sku) === noZero(k));
+      if (m.length === 1) f = m[0];
+    }
+    return f ? f.i : null;
+  }
+
+  // =====================================================================
+  // PERFORMA
+  // =====================================================================
   // Status: Offline (default) = no performa question. Online = performa search is shown.
   function onStatus() {
     const online = document.getElementById('status').value === 'ONLINE';
     document.getElementById('performaBox').style.display = online ? 'block' : 'none';
-    if (!online) { document.getElementById('performa').value = ''; lastPicked = ''; }
+    if (online) loadPerformas();   // naye performa bhi dikhein
+    else { document.getElementById('performa').value = ''; lastPicked = ''; picked = null; }
   }
 
   function performaLabel(p) { return p.name ? p.no + ' - ' + p.name : p.no; }
 
   // if the box has "PF-001 - Customer", only the number is taken
   function findPerforma(text) {
-    const t = String(text || '').trim().toLowerCase();
-    return PERFORMAS.find(p => performaLabel(p).toLowerCase() === t || p.no.toLowerCase() === t);
+    const t = clean(text);
+    return (picked ? [picked] : []).concat(PERFORMAS)
+      .find(p => performaLabel(p).toLowerCase() === t || p.no.toLowerCase() === t);
   }
   function performaNoFromBox() {
     const typed = document.getElementById('performa').value.trim();
@@ -362,15 +674,18 @@
   // Items + customer load as soon as a performa is selected
   function onPerformaInput() {
     const typed = document.getElementById('performa').value.trim();
-    if (!typed) { lastPicked = ''; return; }
+    if (!typed) { lastPicked = ''; picked = null; return; }
     const p = findPerforma(typed);
-    if (p && p.no !== lastPicked) pickPerforma(p.no);
+    if (p && p.no !== lastPicked) { picked = p; pickPerforma(p.no); }
   }
 
   // Load on Enter (checks the sheet even if it is not in the list)
   function forcePerforma() {
     const no = performaNoFromBox();
-    if (no && no !== lastPicked) pickPerforma(no);
+    if (no && no !== lastPicked) {
+      picked = findPerforma(no) || null;
+      pickPerforma(no);
+    }
   }
 
   // All items of the performa (sku, item, option, category, price, qty) are added to the invoice
@@ -381,6 +696,7 @@
     document.getElementById('msg').style.color = '#777';
     document.getElementById('msg').textContent = 'Loading performa ' + no + '...';
     google.script.run.withSuccessHandler(function (res) {
+      if (lastPicked !== no) return;   // is beech doosra performa chun liya
       if (res.billed) { lastPicked = ''; showErr({ message: 'Performa ' + no + ' already billed in ' + res.billed }); return; }
       if (!res.items.length) { lastPicked = ''; showErr({ message: 'Performa not found: ' + no }); return; }
       lines = res.items;
@@ -388,18 +704,14 @@
       // discount % and GST % from the performa sheet (columns M and N)
       document.getElementById('discountPct').value = res.discount;
       document.getElementById('taxPct').value = res.taxPercent;
-      // transport (column O) and outstanding (column P)
+      // transport (column O), outstanding (column P) and advance (column named "advance")
       document.getElementById('transport').value = res.transport || '';
       document.getElementById('outstanding').value = res.outstanding || '';
+      document.getElementById('advance').value = res.advance || '';
       // credit days (column Q) and due date (column R): if filled, payment becomes Credit
       applyCredit(res.creditDays, res.dueDate);
-      // customer details from the performa sheet are filled automatically (only those present)
-      const c = res.customer || {};
-      if (c.name) document.getElementById('custName').value = c.name;
-      if (c.phone) document.getElementById('custPhone').value = c.phone;
-      if (c.address) setAddress(c.address);
-      if (c.gstin) document.getElementById('custGstin').value = c.gstin;
-      fillMissing(c);
+      // customer details: from the performa, missing ones from the old customer record
+      fillMissing(res.customer || {});
       render();
       document.getElementById('msg').textContent = '';
     }).withFailureHandler(function (e) { lastPicked = ''; showErr(e); }).getPerformaItems(no);
@@ -432,7 +744,9 @@
 
   function remText(v) { return (v === '' || v === null || v === undefined) ? '-' : v; }
 
-  // ---------------- existing customer search ----------------
+  // =====================================================================
+  // CUSTOMER
+  // =====================================================================
   function phoneKey(p) { return String(p || '').replace(/\D/g, '').slice(-10); }
   function attr(s) { return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
 
@@ -547,9 +861,20 @@
   }
 
   function refreshInvNo() {
-    google.script.run.withSuccessHandler(no => document.getElementById('invNo').value = no).getNextInvoiceNo();
+    const box = document.getElementById('invNo');
+    box.value = '';
+    box.placeholder = 'Loading...';
+    google.script.run.withSuccessHandler(function (no) {
+      box.value = no;
+    }).withFailureHandler(function (e) {
+      box.placeholder = 'Number nahi aaya';
+      showErr(e);
+    }).getNextInvoiceNo();
   }
 
+  // =====================================================================
+  // ITEMS TABLE + TOTALS
+  // =====================================================================
   function render() {
     const tb = document.querySelector('#tbl tbody');
     tb.innerHTML = lines.map((l, i) => {
@@ -569,8 +894,6 @@
 
   function r2(x) { return Math.round(x * 100) / 100; }
 
-  let currentRoundOff = 0;
-
   function calc() {
     let sub = 0, qtyTotal = 0;
     lines.forEach((l, i) => {
@@ -580,18 +903,17 @@
       const c = document.getElementById('amt' + i);
       if (c) c.textContent = fmt(a);
     });
-    const dpct = Math.min(Math.max(+document.getElementById('discountPct').value || 0, 0), 100);   // blank = 0
+    const amount = id => r2(Math.max(+document.getElementById(id).value || 0, 0));   // blank = 0
+    const dpct = Math.min(Math.max(+document.getElementById('discountPct').value || 0, 0), 100);
     const disc = r2(sub * dpct / 100);
-    const pct = +document.getElementById('taxPct').value || 0;      // blank = 0
+    const pct = +document.getElementById('taxPct').value || 0;
     const type = document.getElementById('taxType').value;
     const taxable = Math.max(sub - disc, 0);
     const tax = r2(taxable * pct / 100);
-    const transport = r2(Math.max(+document.getElementById('transport').value || 0, 0));     // blank = 0
-    const outstanding = r2(Math.max(+document.getElementById('outstanding').value || 0, 0)); // blank = 0
+    const transport = amount('transport'), outstanding = amount('outstanding'), advance = amount('advance');
     const exact = r2(taxable + tax + transport);   // transport is added after tax
     const grand = Math.round(exact);              // round to whole rupees (.50 and above rounds up)
     const roundOff = r2(grand - exact);           // + or - adjustment
-    currentRoundOff = roundOff;
 
     let html;
     if (type === 'IGST') {
@@ -608,14 +930,17 @@
     document.getElementById('taxable').textContent = fmt(taxable);
     document.getElementById('roundOff').textContent = (roundOff < 0 ? '- ' : '+ ') + fmt(Math.abs(roundOff));
     document.getElementById('grand').textContent = fmt(grand);
-    const payable = r2(grand + outstanding);
+    // Total Payable = Grand Total + Outstanding - Advance
+    const payable = r2(grand + outstanding - advance);
     document.getElementById('payable').textContent = fmt(payable);
-    document.getElementById('payableRow').style.display = outstanding > 0 ? '' : 'none';
+    document.getElementById('payableRow').style.display = (outstanding > 0 || advance > 0) ? '' : 'none';
     // empty fields are not printed
     document.getElementById('transportRow').classList.toggle('empty-print', !(transport > 0));
     document.getElementById('outstandingRow').classList.toggle('empty-print', !(outstanding > 0));
-    document.getElementById('words').textContent = inWords(payable);
-    return { sub: sub, disc: disc, dpct: dpct, pct: pct, type: type, tax: tax, grand: grand, round: roundOff, transport: transport, outstanding: outstanding };
+    document.getElementById('advanceRow').classList.toggle('empty-print', !(advance > 0));
+    document.getElementById('words').textContent = inWords(Math.max(payable, 0));
+    return { sub: sub, disc: disc, dpct: dpct, pct: pct, type: type, tax: tax, grand: grand, round: roundOff,
+             transport: transport, outstanding: outstanding, advance: advance, payable: payable };
   }
 
   function fmt(n) {
@@ -648,6 +973,9 @@
     return 'Rupees ' + w(rupees) + (paise ? ' and ' + w(paise) + ' Paise' : '') + ' Only';
   }
 
+  // =====================================================================
+  // SAVE
+  // =====================================================================
   function save() {
     if (!lines.length) { showErr({ message: 'Add at least one item' }); return; }
     if (lines.some(l => !(Number(l.qty) > 0))) { showErr({ message: 'Enter quantity for all items' }); return; }
@@ -662,6 +990,7 @@
     if (pin && !/^[1-9]\d{5}$/.test(pin)) { showErr({ message: 'Enter a valid 6 digit pincode' }); return; }
     calcDue();
     const t = calc();
+    if (t.payable < 0) { showErr({ message: 'Advance total amount se zyada hai' }); return; }
     const inv = {
       date: document.getElementById('invDate').value,
       customerName: document.getElementById('custName').value,
@@ -683,9 +1012,10 @@
       grandTotal: t.grand,          // whole rupees (rounded)
       transportCharge: t.transport || '',
       outstanding: t.outstanding || '',
+      advance: t.advance || '',
       notes: document.getElementById('notes').value,
       items: lines.map(l => ({
-        sku: l.sku, item: l.item, option: l.option, category: l.category, hsn: l.hsn || '', remaining: (l.remaining === undefined || l.remaining === null) ? '' : l.remaining,
+        sku: l.sku, item: l.item, option: l.option, category: l.category, hsn: l.hsn || '',
         price: Number(l.price) || 0, qty: Number(l.qty) || 0, amount: (Number(l.price) || 0) * (Number(l.qty) || 0)
       }))
     };
@@ -698,7 +1028,7 @@
       m.style.color = 'green';
       m.textContent = 'Saved as ' + res.invoiceNo + ' | Creating PDF...';
       clearMemo();
-      refreshRemaining();
+      loadLists(true);   // Remaining, naya customer aur bacha hua performa taaza
       makePdfVector(res.invoiceNo, inv, m);
     }).withFailureHandler(function (e) {
       btn.disabled = false; btn.textContent = 'Save Invoice';
@@ -764,10 +1094,11 @@
       text(val, x + w, yy, 8.5, true);
     }
 
-    const payableAmt = Math.round((Math.round(Number(inv.grandTotal) || 0) + (Number(inv.outstanding) || 0)) * 100) / 100;
     const grand = Math.round(Number(inv.grandTotal) || 0);
     const transport = Number(inv.transportCharge) || 0;
     const outstanding = Number(inv.outstanding) || 0;
+    const advance = Number(inv.advance) || 0;
+    const payableAmt = Math.max(r2(grand + outstanding - advance), 0);
     const taxPct = Number(inv.taxPercent) || 0, taxAmt = Number(inv.taxAmount) || 0;
     const taxable = Math.max((Number(inv.subtotal) || 0) - (Number(inv.discount) || 0), 0);
     const totalQty = inv.items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
@@ -856,13 +1187,15 @@
     if (inv.taxType === 'IGST') {
       trow('IGST (' + taxPct + '%)', rs(taxAmt));
     } else {
-      const half = Math.round(taxAmt / 2 * 100) / 100;
+      const half = r2(taxAmt / 2);
       trow('CGST (' + (taxPct / 2) + '%)', rs(half));
-      trow('SGST (' + (taxPct / 2) + '%)', rs(Math.round((taxAmt - half) * 100) / 100));
+      trow('SGST (' + (taxPct / 2) + '%)', rs(r2(taxAmt - half)));
     }
     if (transport > 0) trow('Transport Charge', rs(transport));
     hr(); trow('Grand Total', rs(grand), true, 11);
-    if (outstanding > 0) { trow('Outstanding', rs(outstanding)); hr(); trow('Total Payable', rs(payableAmt), true, 11); }
+    if (outstanding > 0) trow('Outstanding', rs(outstanding));
+    if (advance > 0) trow('Advance Received', '- ' + rs(advance));
+    if (outstanding > 0 || advance > 0) { hr(); trow('Total Payable', rs(payableAmt), true, 11); }
     y = Math.max(y, leftEnd) + S(3);
 
     // ---------- notes ----------
@@ -938,30 +1271,32 @@
             (r.due ? ' - Due: ' + r.due : '') +
             (r.pdfUrl ? ' - <a href="' + r.pdfUrl + '" target="_blank">PDF</a>' : '')).join('<br>')
         : 'No invoice found';
-    }).withFailureHandler(showErr).findInvoice(q);
+    }).withFailureHandler(function (e) {
+      document.getElementById('findRes').textContent = '';
+      showErr(e);
+    }).findInvoice(q);
   }
 
   function resetForm() {
     lines = [];
     lastPicked = '';
-    ['custName', 'custPhone', 'custGstin', 'custAddress', 'custState', 'custPin', 'notes'].forEach(id => document.getElementById(id).value = '');
+    picked = null;
     filledPhone = '';
+    sheetDue = '';
+    ['custName', 'custPhone', 'custGstin', 'custAddress', 'custState', 'custPin', 'notes',
+     'discountPct', 'taxPct', 'transport', 'outstanding', 'advance', 'performa', 'itemSearch']
+      .forEach(id => document.getElementById(id).value = '');
     document.getElementById('invDate').value = todayIST();
     document.getElementById('custMsg').textContent = '';
-    document.getElementById('discountPct').value = '';
-    document.getElementById('taxPct').value = '';
-    document.getElementById('transport').value = '';
-    document.getElementById('outstanding').value = '';
-    sheetDue = '';
     document.getElementById('payType').value = 'CASH';
     onPayType();
     document.getElementById('status').value = 'OFFLINE';
-    document.getElementById('performa').value = '';
     onStatus();
     render();
     document.getElementById('msg').textContent = '';
     refreshInvNo();
     clearMemo();
+    loadLists(false);
   }
 
   function showErr(e) {
@@ -970,8 +1305,10 @@
     m.textContent = e.message || e;
   }
 
-  // ================= fast dropdown + search (rows are fetched only when needed) =================
-  const MEMO = {};   // results already fetched open instantly
+  // =====================================================================
+  // DROPDOWN (pehle browser ki list, wahan na mile tabhi server)
+  // =====================================================================
+  const MEMO = {};   // server results already fetched open instantly
 
   function clearMemo() { Object.keys(MEMO).forEach(k => delete MEMO[k]); }
 
@@ -984,7 +1321,7 @@
     run[fn].apply(run, args);
   }
 
-  function dropdown(input, fn, extra, label, pick) {
+  function dropdown(input, local, fn, extra, label, pick) {
     const box = document.createElement('div');
     box.className = 'drop no-print';
     document.body.appendChild(box);
@@ -1006,23 +1343,31 @@
       box.appendChild(d);
     }
 
+    function draw(list) {
+      box.innerHTML = '';
+      if (!list.length) row('No result');
+      list.forEach(x => row(label(x), () => pick(x)));
+    }
+
     function show() {
+      clearTimeout(timer);
       const q = input.value.trim(), my = ++seq;
       place();
       box.style.display = 'block';
+      const list = local(q);
+      if (list && (list.length || !q)) { draw(list); return; }
+      // list abhi load nahi hui, ya naya record hai jo list mein nahi: server se poocho
       box.innerHTML = '';
       row('Searching...');
-      ask(fn, [q].concat(extra), function (list) {
-        if (my !== seq) return;
-        box.innerHTML = '';
-        if (!list.length) row('No result');
-        list.forEach(x => row(label(x), () => pick(x, list)));
-      }, function (e) { hide(); showErr(e); });
+      timer = setTimeout(function () {
+        ask(fn, [q].concat(extra), function (res) { if (my === seq) draw(res); },
+          function (e) { hide(); showErr(e); });
+      }, 350);
     }
 
     input.addEventListener('focus', show);
     input.addEventListener('click', show);
-    input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(show, 250); });
+    input.addEventListener('input', show);
     input.addEventListener('blur', hide);
     input.addEventListener('keydown', function (e) { if (e.key === 'Escape' || e.key === 'Enter') hide(); });
   }
@@ -1031,235 +1376,196 @@
     return i.sku + ' | ' + i.item + (i.options[0] ? ' (' + i.options[0] + ')' : '') + ' | Remaining: ' + remText(i.remaining);
   }
 
-  function addLine(f) {
-    lines.push({
-      sku: f.sku, item: f.item, category: f.category, hsn: f.hsn || '',
-      options: f.options, option: f.options[0] || '',
-      price: f.price, qty: '', remaining: f.remaining   // qty starts blank
-    });
-    document.getElementById('itemSearch').value = '';
-    document.getElementById('msg').textContent = '';
-    render();
-  }
-
-  // Enter / Add button
-  function addFromSearch() {
-    const box = document.getElementById('itemSearch');
-    const q = box.value.trim();
-    if (!q) return;
-    ask('searchItems', [q], function (items) {
-      if (box.value.trim() !== q) return;
-      const low = q.toLowerCase();
-      const f = items.find(i => i.sku.toLowerCase() === low) ||
-                items.find(i => i.item.toLowerCase() === low) ||
-                (items.length === 1 ? items[0] : null);
-      if (f) addLine(f); else showErr({ message: items.length ? 'Select the item from the list' : 'Item not found' });
-    });
-  }
-
-  // Updates the Remaining column of the items on screen
-  function refreshRemaining() {
-    if (!lines.length) return;
-    google.script.run.withSuccessHandler(function (map) {
-      lines.forEach(l => { if (map[l.sku]) l.remaining = map[l.sku].remaining; });
-      render();
-    }).withFailureHandler(showErr).itemsBySku(lines.map(l => l.sku));
-  }
-
   function setupSearch() {
     const el = id => document.getElementById(id);
-    dropdown(el('itemSearch'), 'searchItems', [], itemLabel, addLine);
-    dropdown(el('custName'), 'searchCustomers', ['name'],
-      c => c.name + (c.phone ? ' | ' + c.phone : ''), c => { CUSTOMERS = [c]; fillCustomer(c); });
-    dropdown(el('custPhone'), 'searchCustomers', ['phone'],
-      c => c.phone + ' | ' + c.name, c => { CUSTOMERS = [c]; fillCustomer(c); });
-    dropdown(el('custGstin'), 'searchCustomers', ['gstin'],
-      c => (c.gstin || '-') + ' | ' + c.name, c => { CUSTOMERS = [c]; fillCustomer(c); });
-    dropdown(el('performa'), 'searchPerformas', [], performaLabel, (p, list) => {
-      PERFORMAS = list;
+    dropdown(el('itemSearch'), localItems, 'searchItems', [], itemLabel, addLine);
+    const cust = (id, field, label) =>
+      dropdown(el(id), q => localCustomers(q, field), 'searchCustomers', [field], label,
+        c => { CUSTOMERS = [c]; fillCustomer(c); });
+    cust('custName', 'name', c => c.name + (c.phone ? ' | ' + c.phone : ''));
+    cust('custPhone', 'phone', c => c.phone + ' | ' + c.name);
+    cust('custGstin', 'gstin', c => (c.gstin || '-') + ' | ' + c.name);
+    dropdown(el('performa'), localPerformas, 'searchPerformas', [], performaLabel, p => {
+      picked = p;
       el('performa').value = performaLabel(p);
       pickPerforma(p.no);
     });
   }
 
-  // Typed by hand (not picked from the list): fetch matching customers, then apply the same rules
+  // Typed by hand (not picked from the list): find matching customers, then apply the same rules
   function lookup(id, field, apply) {
     const value = document.getElementById(id).value.trim();
     custNote('');
     if (!value) return;
-    ask('searchCustomers', [value, field], function (list) {
+    const use = function (list) {
       if (document.getElementById(id).value.trim() !== value) return;
       CUSTOMERS = list;
       apply();
-    });
+    };
+    const local = localCustomers(value, field);
+    if (local && local.length) use(local);
+    else ask('searchCustomers', [value, field], use);
   }
   function lookupByName() { lookup('custName', 'name', matchByName); }
   function lookupByPhone() { if (phoneKey(document.getElementById('custPhone').value).length === 10) lookup('custPhone', 'phone', matchByPhone); }
   function lookupByGstin() { if (gstinKey(document.getElementById('custGstin').value).length >= 15) lookup('custGstin', 'gstin', matchByGstin); }
 
-  // ================= camera scan =================
-  let scanner = null, lastCode = '', lastSeen = 0, scanBusy = false;
-
-  function scanStatus(text, color) {
-    const s = document.getElementById('scanStatus');
-    s.textContent = text;
-    s.style.color = color || '#555';
-  }
-
-  // Same item again => Qty + 1
-  function addScanned(f) {
-    let line = lines.find(l => l.sku === f.sku && l.item === f.item);
-    if (line) {
-      line.qty = (Number(line.qty) || 0) + 1;
-    } else {
-      line = {
-        sku: f.sku, item: f.item, category: f.category, hsn: f.hsn || '',
-        options: f.options, option: f.options[0] || '',
-        price: f.price, qty: 1, remaining: f.remaining
-      };
-      lines.push(line);
-    }
+  // =====================================================================
+  // ITEM ADD
+  // =====================================================================
+  function newLine(it, qty) {
+    const options = it.options || [];
+    lines.push({
+      sku: it.sku, item: it.item, category: it.category, hsn: it.hsn || '',
+      options: options, option: options[0] || '',
+      price: it.price, qty: qty, remaining: it.remaining
+    });
     render();
-    scanStatus(f.item + '  |  Qty ' + line.qty, 'green');
-    if (navigator.vibrate) navigator.vibrate(100);
   }
 
-  // Several items with the same name: the user picks one
-  function chooseItem(list) {
-    const box = document.getElementById('scanChoices');
-    scanStatus('Select the item', '#1f3a5f');
-    const done = () => { box.innerHTML = ''; scanBusy = false; };
-    list.forEach(f => {
-      const b = document.createElement('button');
-      b.textContent = itemLabel(f);
-      b.onclick = () => { done(); addScanned(f); };
-      box.appendChild(b);
-    });
-    const c = document.createElement('button');
-    c.textContent = 'Cancel';
-    c.onclick = () => { done(); scanStatus('Point the camera at a barcode'); };
-    box.appendChild(c);
+  // List se chuna hua item: qty khali rehti hai
+  function addLine(it) {
+    newLine(it, '');
+    document.getElementById('itemSearch').value = '';
+    document.getElementById('msg').textContent = '';
   }
 
-  function onScan(code) {
-    const now = Date.now();
-    const repeat = code === lastCode && now - lastSeen < 1500;   // same barcode still in view
-    lastCode = code; lastSeen = now;
-    if (repeat || scanBusy) return;
-    scanBusy = true;
-    scanStatus('Searching ' + code + '...');
-    ask('scanItem', [code], function (list) {
-      if (list.length > 1) { chooseItem(list); return; }
-      scanBusy = false;
-      if (list.length) addScanned(list[0]);
-      else scanStatus('Item not found: ' + code, 'red');
-    }, function (e) {
-      scanBusy = false;
-      scanStatus(e.message || String(e), 'red');
-    });
+  // Scan / poora SKU: qty 1 se shuru, dobara scan par +1
+  function addScanned(it) {
+    const n = lines.map(l => l.sku).lastIndexOf(it.sku);
+    if (n < 0) { newLine(it, 1); return 1; }
+    lines[n].qty = (Number(lines[n].qty) || 0) + 1;
+    render();
+    return lines[n].qty;
   }
 
-  function startScan() {
-    if (scanner) return;
-    document.getElementById('scanPanel').style.display = 'block';
-    document.getElementById('scanChoices').innerHTML = '';
-    if (!window.Html5Qrcode) { scanStatus('Scanner did not load. Check internet and refresh.', 'red'); return; }
-    scanStatus('Point the camera at a barcode');
-    lastCode = ''; scanBusy = false;
-    scanner = new Html5Qrcode('scanBox');
-    scanner.starting = scanner.start({ facingMode: 'environment' }, {
-      fps: 15,
-      qrbox: (w, h) => ({ width: Math.floor(w * 0.9), height: Math.floor(h * 0.5) }),
-      videoConstraints: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
-    }, onScan).catch(err => scanStatus('Camera did not start: ' + err, 'red'));
+  // naam poora match ho ya ek hi result ho
+  function onlyOne(items, q) {
+    return items.find(i => clean(i.item) === clean(q)) || (items.length === 1 ? items[0] : null);
   }
 
-  async function stopScan() {
-    const s = scanner;
-    if (s) {
-      await s.starting;
-      try { await s.stop(); s.clear(); } catch (e) { /* camera never started */ }
-      scanner = null;
+  // Enter / Add / USB scanner
+  function addFromSearch() {
+    const box = document.getElementById('itemSearch');
+    const msg = document.getElementById('msg');
+    const q = box.value.trim();
+    if (!q) return;
+
+    const it = localByCode(q);
+    if (it) { box.value = ''; msg.textContent = ''; addScanned(it); return; }
+
+    const hits = localItems(q);
+    if (hits && hits.length) {
+      const one = onlyOne(hits, q);
+      if (one) addLine(one); else showErr({ message: 'List se sahi item chunein' });
+      return;
     }
-    document.getElementById('scanPanel').style.display = 'none';
+
+    // browser ki list mein nahi mila: server par dekho
+    box.value = '';   // agla scan turant liya ja sake
+    ask('findByCode', [q], function (found) {
+      if (found) { msg.textContent = ''; addScanned(found); return; }
+      if (box.value.trim()) { showErr({ message: 'Item nahi mila: ' + q }); return; }
+      box.value = q;
+      ask('searchItems', [q], function (items) {
+        if (box.value.trim() !== q) return;
+        const one = onlyOne(items, q);
+        if (one) addLine(one);
+        else showErr({ message: items.length ? 'List se sahi item chunein' : 'Item nahi mila: ' + q });
+      });
+    }, function (e) {
+      if (!box.value) box.value = q;
+      showErr(e);
+    });
+  }
+
+  // =====================================================================
+  // CAMERA BARCODE SCANNER
+  // =====================================================================
+  const SCAN_LIB = 'https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js';
+  const scanModal = document.getElementById('scanModal');
+  let cam = null, lastCode = '', lastScanAt = 0, audioCtx = null;
+
+  function getAudio() {
+    try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+    return audioCtx;
+  }
+
+  function beep(good) {
+    const a = getAudio();
+    if (a) {
+      const o = a.createOscillator();
+      o.frequency.value = good ? 1000 : 250;
+      o.connect(a.destination);
+      o.start();
+      o.stop(a.currentTime + 0.12);
+    }
+    if (navigator.vibrate) navigator.vibrate(good ? 60 : 200);
+  }
+
+  function loadScanLib() {
+    if (window.Html5Qrcode) return Promise.resolve();
+    return new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = SCAN_LIB;
+      s.onload = ok;
+      s.onerror = () => no(new Error('Scanner load nahi hua, internet check karein'));
+      document.head.appendChild(s);
+    });
+  }
+
+  function scanSay(text, good) {
+    const n = document.getElementById('scanNote');
+    n.style.color = good ? 'green' : '#c0392b';
+    n.textContent = text;
+  }
+
+  async function openCam() {
+    getAudio();
+    scanModal.style.display = 'flex';
+    scanSay('Camera khul raha hai...', true);
+    try {
+      await loadScanLib();
+      if (scanModal.style.display === 'none') return;
+      const F = Html5QrcodeSupportedFormats;
+      const c = new Html5Qrcode('scanView', {
+        formatsToSupport: [F.CODE_128, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_39, F.QR_CODE],
+        verbose: false
+      });
+      await c.start({ facingMode: 'environment' }, {
+        fps: 15,
+        qrbox: (w, h) => ({ width: Math.max(50, Math.floor(w * 0.9)), height: Math.max(50, Math.floor(h * 0.45)) })
+      }, onScan, () => {});
+      cam = c;
+      if (scanModal.style.display === 'none') { closeCam(); return; }
+      scanSay('Barcode ko box ke andar rakhein', true);
+    } catch (e) {
+      scanSay('Camera nahi khula: ' + (e.message || e) + '. Browser mein camera permission Allow karein.');
+    }
+  }
+
+  async function closeCam() {
+    scanModal.style.display = 'none';
+    const c = cam;
+    cam = null;
+    if (c) { try { await c.stop(); c.clear(); } catch (e) {} }
+  }
+
+  function onScan(text) {
+    const now = Date.now();
+    if (text === lastCode && now - lastScanAt < 1500) { lastScanAt = now; return; }
+    lastCode = text;
+    lastScanAt = now;
+    const done = function (it) {
+      beep(!!it);
+      if (it) scanSay('✓ ' + it.item + ' - Qty ' + addScanned(it), true);
+      else scanSay('Item nahi mila: ' + text);
+    };
+    const it = localByCode(text);
+    if (it) { done(it); return; }
+    scanSay('Dhundh rahe hain: ' + text, true);
+    ask('findByCode', [text], done, function (e) { beep(false); scanSay(e.message || e); });
   }
 </script>
-<style>
-  /* ===== TABLET + MOBILE (screen only, no effect on print) ===== */
-  @media screen and (max-width: 1024px) {
-    .wrap { margin: 10px; padding: 16px; }
-    input, select, textarea { font-size: 16px; min-height: 42px; }  /* 16px = no auto-zoom on iPhone */
-    button { min-height: 42px; }
-    .totals select { width: 250px; max-width: 70%; }
-    #tbl td { padding: 5px 4px; }
-    #tbl td input { min-width: 64px; }
-    #company img { max-width: 100%; }
-    #findRes { line-height: 2.2; overflow-wrap: anywhere; }
-  }
-
-  /* ===== MOBILE ===== */
-  @media screen and (max-width: 600px) {
-    .wrap { margin: 0; padding: 12px; border-radius: 0; box-shadow: none; }
-
-    /* Header: stack everything vertically */
-    table.head, table.head tbody, table.head tr { display: block; width: 100%; }
-    table.head td { display: block; width: 100% !important; }
-    table.head tr + tr td { margin-top: 8px; }
-    table.head h1 { text-align: left !important; font-size: 22px; margin-bottom: 8px; }
-    #company img { width: 100% !important; max-width: 300px; height: auto !important; }
-    table.head td > div[style*="grid"] { grid-template-columns: minmax(0, 1fr) !important; }
-    #custAddress { grid-column: auto !important; }
-
-    /* Item search */
-    .add-row { flex-direction: column; }
-    .add-row input { flex: none; width: 100%; }
-
-    /* Items: each item as a card */
-    #tbl, #tbl tbody { display: block; width: 100%; }
-    #tbl thead { display: none; }
-    #tbl tr {
-      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px;
-      position: relative; border: 1px solid #cfd6df; border-radius: 8px;
-      padding: 10px; margin-bottom: 10px;
-    }
-    #tbl td { display: block; border: 0; padding: 0; text-align: left; }
-    #tbl td:nth-child(1) { display: none; }
-    #tbl td:nth-child(2) { grid-column: 1 / -1; order: 1; padding-right: 48px; min-height: 42px; }
-    #tbl td:nth-child(4) { order: 2; }
-    #tbl td:nth-child(5) { order: 3; }
-    #tbl td:nth-child(3) { order: 4; }
-    #tbl td:nth-child(6) { order: 5; }
-    #tbl td:nth-child(7) {
-      order: 6; grid-column: 1 / -1; display: flex; justify-content: space-between;
-      border-top: 1px dashed #cfd6df; padding-top: 8px; font-weight: bold;
-    }
-    #tbl td:nth-child(8) { position: absolute; top: 8px; right: 8px; }
-    #tbl td:nth-child(8) button { width: 42px; }
-    #tbl td:nth-child(3)::before { content: "SKU Code: "; color: #777; font-size: 12px; }
-    #tbl td:nth-child(4)::before { content: "Qty"; }
-    #tbl td:nth-child(5)::before { content: "Rate"; }
-    #tbl td:nth-child(6)::before { content: "Remaining: "; color: #777; font-size: 12px; font-weight: normal; }
-    #tbl td:nth-child(7)::before { content: "Amount"; }
-    #tbl td:nth-child(4)::before, #tbl td:nth-child(5)::before {
-      display: block; color: #555; font-size: 12px; margin-bottom: 3px;
-    }
-    #tbl td input { width: 100%; text-align: left; }
-
-    /* Totals */
-    .bottom { grid-template-columns: minmax(0, 1fr); gap: 10px; }
-    .totals div { gap: 10px; }
-    .totals input { width: 120px; }
-    .totals select { width: auto; flex: 1; min-width: 0; text-align: left; }
-
-    /* Bank, terms, signature */
-    #bankBox > div { flex-direction: column; align-items: stretch !important; }
-    .foot { flex-direction: column; }
-
-    /* Buttons: Save at full width */
-    .actions { display: grid; grid-template-columns: 1fr 1fr; }
-    .actions #saveBtn { grid-column: 1 / -1; }
-    #msg { text-align: center; overflow-wrap: anywhere; }
-  }
-</style>
 </body>
 </html>
