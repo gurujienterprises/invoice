@@ -12,12 +12,12 @@
   // SERVER CONNECTION (Apps Script API)
   // =====================================================================
   (function () {
-    // >>> TAX INVOICE wale Apps Script ka /exec URL (PI wala nahi) <<<
+    // >>> /exec URL of the TAX INVOICE Apps Script (not the PI one) <<<
     const API_URL = 'https://script.google.com/macros/s/AKfycbxJfd2nIAxx_1An0T_0omDezzTyaHZfwjZsB8P8ZXGrlflsDI4qfajd_opGGMjuiZb6/exec';
 
-    // Inki copy browser mein rehti hai: pehle wahi dikhti hai, phir server se taaza
+    // A copy of these is kept in the browser: it is shown first, then refreshed from the server
     const CACHED = ['getCompany', 'getItems', 'getCustomers', 'getPerformas'];
-    const P = 'ti_';   // PI system 'gi_' use karta hai, isliye dono ka login alag rehta hai
+    const P = 'ti_';   // the PI system uses 'gi_', so the two logins stay separate
     const store = {
       get(k) { try { return localStorage.getItem(P + k); } catch (e) { return null; } },
       set(k, v) { try { localStorage.setItem(P + k, v); } catch (e) {} },
@@ -27,7 +27,7 @@
       }
     };
 
-    // Badi list ke liye IndexedDB (localStorage chhota padta hai)
+    // IndexedDB for the large lists (localStorage is too small)
     const db = (function () {
       let opening = null;
       function open() {
@@ -47,7 +47,7 @@
             q.onsuccess = () => ok(q.result);
             q.onerror = () => no(q.error);
           });
-        } catch (e) { return undefined; }   // copy na ban paye to bhi kaam chalta hai
+        } catch (e) { return undefined; }   // works even if the copy cannot be saved
       }
       return {
         get: k => tx('readonly', s => s.get(k)),
@@ -90,28 +90,28 @@
     }
 
     async function call(fn, args, reqId) {
-      if (!/^https:\/\/script\.google\.com\//.test(API_URL)) throw new Error('index.html mein API_URL paste karein');
+      if (!/^https:\/\/script\.google\.com\//.test(API_URL)) throw new Error('Paste the API_URL in index.html');
       for (;;) {
         if (!pw) { await login(); continue; }
         const used = pw;
         let out;
         try {
-          // Content-Type header jaan-boojh kar nahi lagaya, warna Apps Script par CORS error aata hai
+          // Content-Type header is left out on purpose, otherwise Apps Script gives a CORS error
           const r = await fetch(API_URL, {
             method: 'POST',
             body: JSON.stringify({ password: used, fn: fn, args: args, reqId: reqId })
           });
           out = await r.json();
         } catch (e) {
-          throw new Error('Server se connection nahi hua. Internet aur deployment (Anyone access) check karein.');
+          throw new Error('Could not connect to the server. Check the internet and the deployment (access: Anyone).');
         }
         if (out.ok) { store.set('pw', used); loginMsg = ''; showDoer(out.user); return out.data; }
         if (!out.auth) {
-          throw new Error(out.error === 'Function allowed nahi hai'
-            ? 'Apps Script ka purana version chal raha hai (' + fn + ' nahi mila). Deploy > Manage deployments > Edit > New version karein'
+          throw new Error(/^Function (not allowed|allowed nahi hai)$/.test(out.error)
+            ? 'An old version of the Apps Script is running (' + fn + ' not found). Go to Deploy > Manage deployments > Edit > New version'
             : out.error);
         }
-        if (pw === used) { pw = ''; store.clear(); db.clear(); loginMsg = 'Password galat hai, dobara daalein'; }
+        if (pw === used) { pw = ''; store.clear(); db.clear(); loginMsg = 'Wrong password, please try again'; }
       }
     }
 
@@ -128,7 +128,7 @@
         const old = cached && pw ? await db.get(fn) : null;
         if (old) ok(JSON.parse(old));
 
-        // Net tootne par dobara Save dabane se duplicate invoice na bane
+        // Pressing Save again after a lost connection must not create a duplicate invoice
         let reqId;
         if (fn === 'saveInvoice') {
           const key = JSON.stringify(args);
@@ -149,7 +149,7 @@
       }
     }
 
-    // google.script.run jaisa hi kaam karta hai
+    // Works just like google.script.run
     function runner(ok, fail) {
       return new Proxy({}, {
         get(_, name) {
@@ -368,7 +368,7 @@
   </table>
 
   <div class="add-row no-print">
-    <input autocomplete="off" id="itemSearch" placeholder="Items load ho rahe hain...">
+    <input autocomplete="off" id="itemSearch" placeholder="Loading items...">
     <button class="primary" onclick="addFromSearch()">+ Add Item</button>
     <button class="primary" onclick="openCam()">📷 Scan</button>
   </div>
@@ -426,7 +426,7 @@
 
   <div class="actions no-print">
     <span id="doer"></span>
-    <button onclick="if (confirm('Logout karein?')) apiLogout()">Logout</button>
+    <button onclick="if (confirm('Do you want to log out?')) apiLogout()">Logout</button>
     <button onclick="resetForm()">New</button>
     <button onclick="window.print()">Print</button>
     <button class="primary" id="saveBtn" onclick="save()">Save Invoice</button>
@@ -446,18 +446,18 @@
 
 <div class="modal no-print" id="scanModal">
   <div class="box">
-    <h3>Barcode scan karein</h3>
+    <h3>Scan barcode</h3>
     <div id="scanView"></div>
     <p id="scanNote"></p>
-    <div class="btns"><button class="primary" onclick="closeCam()">Ho gaya</button></div>
+    <div class="btns"><button class="primary" onclick="closeCam()">Done</button></div>
   </div>
 </div>
 
 <script>
   let lines = [];
   let lastPicked = '';
-  let picked = null;      // chuna hua performa { no, name }
-  let CUSTOMERS = [];     // abhi ke match ke liye customers
+  let picked = null;      // selected performa { no, name }
+  let CUSTOMERS = [];     // customers for the current match
   let filledPhone = '';   // phone number that came from auto-fill
   let sheetDue = '';      // due date from performa column R
 
@@ -551,7 +551,7 @@
   }
 
   // =====================================================================
-  // LISTS IN THE BROWSER (search server par nahi jati, isliye turant hoti hai)
+  // LISTS IN THE BROWSER (search does not go to the server, so it is instant)
   // =====================================================================
   let ITEMS = [], itemIndex = [], itemsReady = false;
   let ALL_CUST = [], custReady = false;
@@ -579,11 +579,11 @@
       const first = !itemsReady, box = document.getElementById('itemSearch');
       itemsReady = true;
       box.placeholder = ITEMS.length
-        ? 'SKU / naam likhein ya barcode scan karein (' + ITEMS.length + ' items)'
-        : '"data" sheet mein koi item nahi mila';
-      // list aane se pehle hi box khula tha: dropdown ab turant bhar do
+        ? 'Type SKU / item name or scan barcode (' + ITEMS.length + ' items)'
+        : 'No items found in the "data" sheet';
+      // the box was opened before the list arrived: fill the dropdown now
       if (first && document.activeElement === box) box.dispatchEvent(new Event('input'));
-      // screen par jo items hain unka Remaining taaza karo
+      // refresh Remaining of the items on screen
       const trs = document.querySelector('#tbl tbody').rows;
       lines.forEach((l, n) => {
         const f = ITEMS.find(x => x.sku === l.sku);
@@ -593,7 +593,7 @@
         if (cell) cell.textContent = remText(f.remaining);
       });
     }).withFailureHandler(function (e) {
-      if (!itemsReady) document.getElementById('itemSearch').placeholder = 'Items ki list load nahi hui, server se search hogi';
+      if (!itemsReady) document.getElementById('itemSearch').placeholder = 'Item list did not load, searching on the server';
       showErr(e);
     }).getItems();
   }
@@ -608,7 +608,7 @@
       .withFailureHandler(showErr).getPerformas();
   }
 
-  // list mein se q dhundho: pura match pehle, phir shuru se match, phir beech mein
+  // find q in the list: exact match first, then starts with, then contains
   function rank(list, get, q, max) {
     const out = [];
     list.forEach(x => {
@@ -618,7 +618,7 @@
     return out.sort((a, b) => a.s - b.s).slice(0, max).map(o => o.x);
   }
 
-  // Ye teeno: null = list abhi load nahi hui (tab server se search hoti hai)
+  // These three: null = list not loaded yet (then the server is searched)
   function localItems(text) {
     if (!itemsReady) return null;
     const q = clean(text);
@@ -645,12 +645,12 @@
     return q ? rank(PERFORMAS, p => clean(performaLabel(p)), q, 20) : PERFORMAS.slice(0, 20);
   }
 
-  // Poora SKU ya barcode match
+  // Full SKU or barcode match
   function localByCode(text) {
     const k = clean(text);
     if (!k || !itemsReady) return null;
     let f = itemIndex.find(x => x.sku === k) || itemIndex.find(x => x.code === k);
-    if (!f && /^\d{8,}$/.test(k)) {   // Sheet barcode ke shuru ka 0 hata deti hai
+    if (!f && /^\d{8,}$/.test(k)) {   // Sheets removes the leading 0 of a barcode
       const m = itemIndex.filter(x => noZero(x.code) === noZero(k) || noZero(x.sku) === noZero(k));
       if (m.length === 1) f = m[0];
     }
@@ -664,7 +664,7 @@
   function onStatus() {
     const online = document.getElementById('status').value === 'ONLINE';
     document.getElementById('performaBox').style.display = online ? 'block' : 'none';
-    if (online) loadPerformas();   // naye performa bhi dikhein
+    if (online) loadPerformas();   // show new performas too
     else { document.getElementById('performa').value = ''; lastPicked = ''; picked = null; }
   }
 
@@ -707,7 +707,7 @@
     document.getElementById('msg').style.color = '#777';
     document.getElementById('msg').textContent = 'Loading performa ' + no + '...';
     google.script.run.withSuccessHandler(function (res) {
-      if (lastPicked !== no) return;   // is beech doosra performa chun liya
+      if (lastPicked !== no) return;   // another performa was selected meanwhile
       if (res.billed) { lastPicked = ''; showErr({ message: 'Performa ' + no + ' already billed in ' + res.billed }); return; }
       if (!res.items.length) { lastPicked = ''; showErr({ message: 'Performa not found: ' + no }); return; }
       lines = res.items;
@@ -878,7 +878,7 @@
     google.script.run.withSuccessHandler(function (no) {
       box.value = no;
     }).withFailureHandler(function (e) {
-      box.placeholder = 'Number nahi aaya';
+      box.placeholder = 'Number not loaded';
       showErr(e);
     }).getNextInvoiceNo();
   }
@@ -1001,7 +1001,7 @@
     if (pin && !/^[1-9]\d{5}$/.test(pin)) { showErr({ message: 'Enter a valid 6 digit pincode' }); return; }
     calcDue();
     const t = calc();
-    if (t.payable < 0) { showErr({ message: 'Advance total amount se zyada hai' }); return; }
+    if (t.payable < 0) { showErr({ message: 'Advance is more than the total amount' }); return; }
     const inv = {
       date: document.getElementById('invDate').value,
       customerName: document.getElementById('custName').value,
@@ -1039,7 +1039,7 @@
       m.style.color = 'green';
       m.textContent = 'Saved as ' + res.invoiceNo + ' | Creating PDF...';
       clearMemo();
-      loadLists(true);   // Remaining, naya customer aur bacha hua performa taaza
+      loadLists(true);   // refresh Remaining, new customer and unbilled performas
       makePdfVector(res.invoiceNo, inv, m);
     }).withFailureHandler(function (e) {
       btn.disabled = false; btn.textContent = 'Save Invoice';
@@ -1317,7 +1317,7 @@
   }
 
   // =====================================================================
-  // DROPDOWN (pehle browser ki list, wahan na mile tabhi server)
+  // DROPDOWN (browser list first, server only if not found there)
   // =====================================================================
   const MEMO = {};   // server results already fetched open instantly
 
@@ -1367,12 +1367,12 @@
       box.style.display = 'block';
       const list = local(q);
       if (list && (list.length || !q)) { draw(list); return; }
-      // list abhi load nahi hui, ya naya record hai jo list mein nahi: server se poocho
+      // list not loaded yet, or a new record that is not in it: ask the server
       box.innerHTML = '';
       row('Searching...');
       timer = setTimeout(function () {
         ask(fn, [q].concat(extra), function (res) { if (my === seq) draw(res); },
-          function (e) {   // error dropdown mein hi dikhe, neeche #msg par nazar nahi jati
+          function (e) {   // show the error in the dropdown itself, #msg at the bottom is easy to miss
             showErr(e);
             if (my !== seq) return;
             box.innerHTML = '';
@@ -1439,14 +1439,14 @@
     render();
   }
 
-  // List se chuna hua item: qty khali rehti hai
+  // Item picked from the list: qty stays blank
   function addLine(it) {
     newLine(it, '');
     document.getElementById('itemSearch').value = '';
     document.getElementById('msg').textContent = '';
   }
 
-  // Scan / poora SKU: qty 1 se shuru, dobara scan par +1
+  // Scan / full SKU: qty starts at 1, +1 on each further scan
   function addScanned(it) {
     const n = lines.map(l => l.sku).lastIndexOf(it.sku);
     if (n < 0) { newLine(it, 1); return 1; }
@@ -1455,7 +1455,7 @@
     return lines[n].qty;
   }
 
-  // naam poora match ho ya ek hi result ho
+  // full name match, or only one result
   function onlyOne(items, q) {
     return items.find(i => clean(i.item) === clean(q)) || (items.length === 1 ? items[0] : null);
   }
@@ -1473,21 +1473,21 @@
     const hits = localItems(q);
     if (hits && hits.length) {
       const one = onlyOne(hits, q);
-      if (one) addLine(one); else showErr({ message: 'List se sahi item chunein' });
+      if (one) addLine(one); else showErr({ message: 'Select the correct item from the list' });
       return;
     }
 
-    // browser ki list mein nahi mila: server par dekho
-    box.value = '';   // agla scan turant liya ja sake
+    // not in the browser list: check the server
+    box.value = '';   // ready for the next scan
     ask('findByCode', [q], function (found) {
       if (found) { msg.textContent = ''; addScanned(found); return; }
-      if (box.value.trim()) { showErr({ message: 'Item nahi mila: ' + q }); return; }
+      if (box.value.trim()) { showErr({ message: 'Item not found: ' + q }); return; }
       box.value = q;
       ask('searchItems', [q], function (items) {
         if (box.value.trim() !== q) return;
         const one = onlyOne(items, q);
         if (one) addLine(one);
-        else showErr({ message: items.length ? 'List se sahi item chunein' : 'Item nahi mila: ' + q });
+        else showErr({ message: items.length ? 'Select the correct item from the list' : 'Item not found: ' + q });
       });
     }, function (e) {
       if (!box.value) box.value = q;
@@ -1525,7 +1525,7 @@
       const s = document.createElement('script');
       s.src = SCAN_LIB;
       s.onload = ok;
-      s.onerror = () => no(new Error('Scanner load nahi hua, internet check karein'));
+      s.onerror = () => no(new Error('Scanner did not load, check the internet'));
       document.head.appendChild(s);
     });
   }
@@ -1539,7 +1539,7 @@
   async function openCam() {
     getAudio();
     scanModal.style.display = 'flex';
-    scanSay('Camera khul raha hai...', true);
+    scanSay('Opening camera...', true);
     try {
       await loadScanLib();
       if (scanModal.style.display === 'none') return;
@@ -1554,9 +1554,9 @@
       }, onScan, () => {});
       cam = c;
       if (scanModal.style.display === 'none') { closeCam(); return; }
-      scanSay('Barcode ko box ke andar rakhein', true);
+      scanSay('Keep the barcode inside the box', true);
     } catch (e) {
-      scanSay('Camera nahi khula: ' + (e.message || e) + '. Browser mein camera permission Allow karein.');
+      scanSay('Camera did not open: ' + (e.message || e) + '. Allow camera permission in the browser.');
     }
   }
 
@@ -1575,11 +1575,11 @@
     const done = function (it) {
       beep(!!it);
       if (it) scanSay('✓ ' + it.item + ' - Qty ' + addScanned(it), true);
-      else scanSay('Item nahi mila: ' + text);
+      else scanSay('Item not found: ' + text);
     };
     const it = localByCode(text);
     if (it) { done(it); return; }
-    scanSay('Dhundh rahe hain: ' + text, true);
+    scanSay('Searching: ' + text, true);
     ask('findByCode', [text], done, function (e) { beep(false); scanSay(e.message || e); });
   }
 </script>
