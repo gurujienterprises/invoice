@@ -106,7 +106,11 @@
           throw new Error('Server se connection nahi hua. Internet aur deployment (Anyone access) check karein.');
         }
         if (out.ok) { store.set('pw', used); loginMsg = ''; showDoer(out.user); return out.data; }
-        if (!out.auth) throw new Error(out.error);
+        if (!out.auth) {
+          throw new Error(out.error === 'Function allowed nahi hai'
+            ? 'Apps Script ka purana version chal raha hai (' + fn + ' nahi mila). Deploy > Manage deployments > Edit > New version karein'
+            : out.error);
+        }
         if (pw === used) { pw = ''; store.clear(); db.clear(); loginMsg = 'Password galat hai, dobara daalein'; }
       }
     }
@@ -572,9 +576,13 @@
         i: i, sku: clean(i.sku), code: clean(i.barcode), name: clean(i.item),
         all: [i.sku, i.barcode, i.item, i.category].concat(i.options).map(clean).join(' ')
       }));
+      const first = !itemsReady, box = document.getElementById('itemSearch');
       itemsReady = true;
-      document.getElementById('itemSearch').placeholder =
-        'SKU / naam likhein ya barcode scan karein (' + ITEMS.length + ' items)';
+      box.placeholder = ITEMS.length
+        ? 'SKU / naam likhein ya barcode scan karein (' + ITEMS.length + ' items)'
+        : '"data" sheet mein koi item nahi mila';
+      // list aane se pehle hi box khula tha: dropdown ab turant bhar do
+      if (first && document.activeElement === box) box.dispatchEvent(new Event('input'));
       // screen par jo items hain unka Remaining taaza karo
       const trs = document.querySelector('#tbl tbody').rows;
       lines.forEach((l, n) => {
@@ -584,7 +592,10 @@
         const cell = trs[n] && trs[n].querySelector('.col-rem');
         if (cell) cell.textContent = remText(f.remaining);
       });
-    }).withFailureHandler(showErr).getItems();
+    }).withFailureHandler(function (e) {
+      if (!itemsReady) document.getElementById('itemSearch').placeholder = 'Items ki list load nahi hui, server se search hogi';
+      showErr(e);
+    }).getItems();
   }
 
   function loadCustomers() {
@@ -1361,7 +1372,12 @@
       row('Searching...');
       timer = setTimeout(function () {
         ask(fn, [q].concat(extra), function (res) { if (my === seq) draw(res); },
-          function (e) { hide(); showErr(e); });
+          function (e) {   // error dropdown mein hi dikhe, neeche #msg par nazar nahi jati
+            showErr(e);
+            if (my !== seq) return;
+            box.innerHTML = '';
+            row('Error: ' + (e.message || e));
+          });
       }, 350);
     }
 
