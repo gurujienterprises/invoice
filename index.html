@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tax Invoice - Guruji Enterprises</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js" defer></script>
 
   <script>
   // =====================================================================
@@ -57,7 +58,35 @@
     })();
 
     let pw = store.get('pw') || '';
-    let loginMsg = '', loginWait = null, pending = null;
+    let loginMsg = '', loginWait = null;
+
+    // Save that is not confirmed yet. Kept in the browser, so even after a page reload
+    // the same invoice gets the same id and no duplicate is made
+    let pending = null;
+    try { pending = JSON.parse(store.get('pending')); } catch (e) {}
+    if (pending && !(Date.now() - pending.at < 3600000)) pending = null;
+    function setPending(p) { pending = p; store.set('pending', JSON.stringify(p)); }
+
+    const sleep = ms => new Promise(ok => setTimeout(ok, ms));
+
+    // One request. Without a time limit a lost connection stays on "Saving..." forever
+    async function post(body, limitMs) {
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), limitMs);
+      try {
+        // Content-Type header is left out on purpose, otherwise Apps Script gives a CORS error
+        const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify(body), signal: stop.signal });
+        return await r.json();
+      } catch (e) {
+        const err = new Error(stop.signal.aborted
+          ? 'The server did not answer in time. Check the internet and try again.'
+          : 'Could not connect to the server. Check the internet and the deployment (access: Anyone).');
+        err.retry = true;
+        throw err;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
 
     function login() {
       if (!loginWait) loginWait = new Promise(done => {
@@ -94,24 +123,38 @@
       for (;;) {
         if (!pw) { await login(); continue; }
         const used = pw;
-        let out;
-        try {
-          // Content-Type header is left out on purpose, otherwise Apps Script gives a CORS error
-          const r = await fetch(API_URL, {
-            method: 'POST',
-            body: JSON.stringify({ password: used, fn: fn, args: args, reqId: reqId })
-          });
-          out = await r.json();
-        } catch (e) {
-          throw new Error('Could not connect to the server. Check the internet and the deployment (access: Anyone).');
-        }
+        const out = await post({ password: used, fn: fn, args: args, reqId: reqId },
+          fn === 'saveInvoice' ? 45000 : 90000);
         if (out.ok) { store.set('pw', used); loginMsg = ''; showDoer(out.user); return out.data; }
+        if (out.wait) { const w = new Error(out.error); w.retry = true; throw w; }
         if (!out.auth) {
           throw new Error(/^Function (not allowed|allowed nahi hai)$/.test(out.error)
-            ? 'An old version of the Apps Script is running (' + fn + ' not found). Go to Deploy > Manage deployments > Edit > New version'
+            ? 'An old version of the Apps Script is running (' + fn + ' not found). Delete the old file that also has doPost, then Deploy > Manage deployments > Edit > New version'
             : out.error);
         }
         if (pw === used) { pw = ''; store.clear(); db.clear(); loginMsg = 'Wrong password, please try again'; }
+      }
+    }
+
+    // Save: tries again by itself when the connection is lost (same reqId, so never a duplicate)
+    async function callSave(args) {
+      const key = JSON.stringify(args);
+      if (!pending || pending.key !== key) setPending({ key: key, id: crypto.randomUUID(), at: Date.now() });
+      const start = Date.now();
+      for (let n = 1; ; n++) {
+        try {
+          const data = await call('saveInvoice', args, pending.id);
+          setPending(null);
+          return data;
+        } catch (e) {
+          if (!e.retry) throw e;
+          if (n >= 4 || Date.now() - start > 100000) {
+            throw new Error(e.message + ' Save is NOT confirmed: press Save Invoice again without changing anything, a duplicate will not be made.');
+          }
+          const m = document.getElementById('msg');
+          if (m) { m.style.color = '#b36b00'; m.textContent = 'Slow connection, trying again (' + (n + 1) + ' of 4)...'; }
+          await sleep(2500);
+        }
       }
     }
 
@@ -128,16 +171,7 @@
         const old = cached && pw ? await db.get(fn) : null;
         if (old) ok(JSON.parse(old));
 
-        // Pressing Save again after a lost connection must not create a duplicate invoice
-        let reqId;
-        if (fn === 'saveInvoice') {
-          const key = JSON.stringify(args);
-          if (!pending || pending.key !== key) pending = { key: key, id: crypto.randomUUID() };
-          reqId = pending.id;
-        }
-
-        const data = await call(fn, args, reqId);
-        if (fn === 'saveInvoice') pending = null;
+        const data = fn === 'saveInvoice' ? await callSave(args) : await call(fn, args);
         if (cached) {
           const txt = JSON.stringify(data);
           if (txt === old) return;
@@ -455,6 +489,7 @@
 
 <script>
   let lines = [];
+  let COMPANY = null;     // company details, logo and QR (also used for the PDF)
   let lastPicked = '';
   let picked = null;      // selected performa { no, name }
   let CUSTOMERS = [];     // customers for the current match
@@ -478,6 +513,7 @@
     document.getElementById('custState').innerHTML += STATES.map(s => '<option value="' + s + '">' + s + '</option>').join('');
 
     google.script.run.withSuccessHandler(function (c) {
+      COMPANY = c;
       document.getElementById('company').innerHTML = (c.bannerUri
         // >>> SCREEN LOGO SIZE: change height / width here to make the logo smaller or bigger <<<
         ? '<img src="' + c.bannerUri + '" style="height:80px;width:330px;object-fit:contain;display:block;margin-bottom:6px" onerror="this.style.display=\'none\'">'
@@ -1031,18 +1067,23 @@
       }))
     };
     const btn = document.getElementById('saveBtn');
+    const t0 = Date.now();
     btn.disabled = true; btn.textContent = 'Saving...';
+    document.getElementById('msg').textContent = '';
+    const tick = setInterval(() => { btn.textContent = 'Saving... ' + Math.round((Date.now() - t0) / 1000) + 's'; }, 1000);
+    const release = () => { clearInterval(tick); btn.disabled = false; btn.textContent = 'Save Invoice'; };
     google.script.run.withSuccessHandler(function (res) {
-      btn.disabled = false; btn.textContent = 'Save Invoice';
+      release();
       document.getElementById('invNo').value = res.invoiceNo;
       const m = document.getElementById('msg');
       m.style.color = 'green';
       m.textContent = 'Saved as ' + res.invoiceNo + ' | Creating PDF...';
       clearMemo();
-      loadLists(true);   // refresh Remaining, new customer and unbilled performas
+      PERFORMAS = PERFORMAS.filter(p => p.no !== inv.performaNo);   // billed now
+      // the lists are refreshed after the PDF (see pdfDone), so they do not slow it down
       makePdfVector(res.invoiceNo, inv, m);
     }).withFailureHandler(function (e) {
-      btn.disabled = false; btn.textContent = 'Save Invoice';
+      release();
       showErr(e);
     }).saveInvoice(inv);
   }
@@ -1051,12 +1092,13 @@
   function pdfDone(m, no, url) {
     m.style.color = 'green';
     m.innerHTML = 'Saved as ' + no + ' &nbsp;|&nbsp; <a href="' + url + '" target="_blank">Open PDF</a>';
+    loadLists(true);   // refresh Remaining, new customer and unbilled performas
   }
 
   // old server PDF, used only if the vector PDF fails
   function pdfFallback(no, inv, m) {
     google.script.run.withSuccessHandler(url => pdfDone(m, no, url))
-      .withFailureHandler(e => showErr({ message: no + ' is saved, but the PDF failed: ' + (e.message || e) }))
+      .withFailureHandler(e => { loadLists(true); showErr({ message: no + ' is saved, but the PDF was not saved to Drive: ' + (e.message || e) }); })
       .makePdf(no, inv);
   }
 
@@ -1258,16 +1300,51 @@
     return r.doc;
   }
 
+  // UPI QR with the amount, made in the browser (same text as getQrDataUri_ in Code.gs)
+  function makeQr(amount, no) {
+    const upi = String((COMPANY.bank && COMPANY.bank.upi) || '').trim();
+    if (!upi) return '';
+    let link = 'upi://pay?pa=' + encodeURIComponent(upi) + '&pn=' + encodeURIComponent(COMPANY.name) + '&cu=INR';
+    if (amount > 0) link += '&am=' + amount.toFixed(2);
+    link += '&tn=' + encodeURIComponent(no);
+    const q = qrcode(0, 'L');
+    q.addData(link);
+    q.make();
+    const n = q.getModuleCount(), s = 12, c = document.createElement('canvas');
+    c.width = c.height = n * s;
+    const g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, n * s, n * s);
+    g.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let i = 0; i < n; i++) if (q.isDark(r, i)) g.fillRect(i * s, r * s, s, s);
+    return c.toDataURL('image/png');
+  }
+
+  // Logo, QR and company details from the browser. null = not possible, then the server is asked
+  function localAssets(no, inv) {
+    try {
+      if (!COMPANY || COMPANY.qrFixed === undefined || !COMPANY.bannerUri) return null;
+      const payable = Math.max(r2(inv.grandTotal + (Number(inv.outstanding) || 0) - (Number(inv.advance) || 0)), 0);
+      return { banner: COMPANY.bannerUri, qr: COMPANY.qrFixed ? COMPANY.qrUri : makeQr(payable, no), company: COMPANY };
+    } catch (e) { return null; }
+  }
+
   function makePdfVector(no, inv, m) {
-    google.script.run.withSuccessHandler(async function (A) {
+    const make = async function (A) {
       try {
         const doc = await renderPdf(no, inv, A);
+        // the PDF can be opened right away, the upload to Drive goes on in the background
+        m.style.color = 'green';
+        m.innerHTML = 'Saved as ' + no + ' &nbsp;|&nbsp; <a href="' + URL.createObjectURL(doc.output('blob')) +
+          '" target="_blank">Open PDF</a> &nbsp;|&nbsp; Saving PDF to Drive...';
         const b64 = doc.output('datauristring').split(',')[1];
         google.script.run.withSuccessHandler(url => pdfDone(m, no, url))
           .withFailureHandler(() => pdfFallback(no, inv, m))
           .savePdfBase64(no, inv.customerName, b64);
       } catch (e) { pdfFallback(no, inv, m); }
-    }).withFailureHandler(() => pdfFallback(no, inv, m)).getPdfAssets(no, inv);
+    };
+    const A = localAssets(no, inv);
+    if (A) make(A);
+    else google.script.run.withSuccessHandler(make).withFailureHandler(() => pdfFallback(no, inv, m)).getPdfAssets(no, inv);
   }
 
   // Find by invoice no., customer name or performa no.
